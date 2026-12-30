@@ -99,6 +99,22 @@ final class Files {
         return found.isEmpty() ? "" : list(found, found.size() < 200);
     }
 
+    /** The newest file with exactly this name, with or without its ending, or null. */
+    static File named(String name) throws IOException {
+        Context c = AgentService.instance;
+        if (c == null || !access() || name.contains("/")) return null;
+        try (Cursor q = c.getContentResolver().query(MediaStore.Files.getContentUri("external"), new String[] {"_data"}, "_data LIKE ? ESCAPE '!'",
+            new String[] {like(root().getPath()) + "/%/" + like(name) + "%"}, "date_modified DESC")) {
+            while (q != null && q.moveToNext()) {
+                File f = new File(q.getString(0));
+                String n = f.getName(), end = FileNames.ending(n);
+                boolean same = n.equalsIgnoreCase(name) || !end.isEmpty() && n.substring(0, n.length() - end.length() - 1).equalsIgnoreCase(name);
+                if (same && f.isFile() && FileNames.inside(root(), f.getPath()) != null) return f;
+            }
+        } catch (RuntimeException e) { Log.w("PhoneAgent", "file index: " + e.getClass().getSimpleName()); }
+        return null;
+    }
+
     /** A copy in Download/Handroid, because other apps cannot open files in the workspace. Never replaces a file. */
     static File publish(File f) throws IOException {
         File dir = new File(root(), "Download/Handroid");

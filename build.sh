@@ -30,9 +30,10 @@ java -cp build/test com.phoneagent.app.FileNamesTest
 java -cp build/test com.phoneagent.app.ServiceListTest
 # Optional: set JSON_JAR to an org.json jar to also test streamed replies and saved chats.
 if [ -n "${JSON_JAR:-}" ]; then
-  javac -encoding UTF-8 -cp "$JSON_JAR" -d build/test $S/StreamReply.java $S/Chats.java tests/StreamTest.java tests/ChatsTest.java
+  javac -encoding UTF-8 -cp "$JSON_JAR" -d build/test $S/StreamReply.java $S/Chats.java $S/Sequence.java tests/SequenceTest.java tests/StreamTest.java tests/ChatsTest.java
   java -cp "build/test:$JSON_JAR" com.phoneagent.app.StreamTest
   java -cp "build/test:$JSON_JAR" com.phoneagent.app.ChatsTest
+  java -cp "build/test:$JSON_JAR" com.phoneagent.app.SequenceTest
 fi
 "$BT/aapt2" compile --dir res -o build/res.zip
 mkdir -p build/gen; "$BT/aapt2" link --java build/gen -o build/raw.apk -I "$JAR" --manifest AndroidManifest.xml build/res.zip

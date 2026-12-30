@@ -28,9 +28,17 @@ final class Memory {
     /** Saves how a request was completed, replacing an older way of doing the same thing. */
     synchronized void learn(String task, JSONArray steps) throws JSONException {
         if (steps.length() == 0 || steps.length() > 25) return;
-        JSONArray old = tasks(), now = new JSONArray().put(new JSONObject().put("task", task).put("fails", 0).put("steps", steps));
-        for (int i = 0; i < old.length() && now.length() < MAX_TASKS; i++)
-            if (!Recall.same(old.getJSONObject(i).getString("task"), task)) now.put(old.get(i));
+        JSONObject seq = Sequence.make(task, steps), entry = new JSONObject().put("task", task).put("fails", 0);
+        if (seq != null) entry.put("seq", seq);
+        // Typed text and file paths stay out of the saved steps.
+        JSONArray plain = new JSONArray(steps.toString());
+        for (int i = 0; i < plain.length(); i++) plain.getJSONObject(i).remove("value");
+        JSONArray old = tasks(), now = new JSONArray().put(entry.put("steps", plain));
+        for (int i = 0; i < old.length() && now.length() < MAX_TASKS; i++) {
+            JSONObject o = old.getJSONObject(i), q = o.optJSONObject("seq");
+            if (Recall.same(o.getString("task"), task) || seq != null && q != null && q.getString("template").equalsIgnoreCase(seq.getString("template"))) continue;
+            now.put(o);
+        }
         saveTasks(now);
     }
 
@@ -69,6 +77,14 @@ final class Memory {
         StringBuilder b = new StringBuilder();
         for (JSONObject t : best) if (t != null) b.append("- \"").append(t.getString("task")).append("\": ").append(describe(t.getJSONArray("steps"))).append('\n');
         return b.length() == 0 ? "" : "How similar tasks were done before on this phone (a guide only; the screen and the new request come first):\n" + b + "\n";
+    }
+
+    /** Tasks that can be repeated with other values, newest first. */
+    synchronized List<JSONObject> sequences() throws JSONException {
+        List<JSONObject> out = new ArrayList<>();
+        JSONArray a = tasks();
+        for (int i = 0; i < a.length() && out.size() < 12; i++) if (a.getJSONObject(i).has("seq")) out.add(a.getJSONObject(i));
+        return out;
     }
 
     synchronized JSONArray learned() { return tasks(); }

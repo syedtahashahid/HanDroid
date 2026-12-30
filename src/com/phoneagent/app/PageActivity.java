@@ -605,12 +605,17 @@ public class PageActivity extends Activity {
             InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, n -> { if (!n.isEmpty()) m.addNote(n); })), ui.wide(12));
         body.addView(ui.heading("Learned tasks"));
         JSONArray learned = m.learned();
-        if (learned.length() == 0) body.addView(ui.text("After a task succeeds, the way it was done is kept here so it is faster next time.", 14, ui.soft));
+        if (learned.length() == 0) body.addView(ui.text("After a task succeeds, the way it was done is kept here. Similar requests, like another file or contact, then run as a sequence with far fewer AI calls.", 14, ui.soft));
         for (int i = 0; i < learned.length(); i++) {
             String task = learned.getJSONObject(i).getString("task");
-            LinearLayout c = item(task, Memory.describe(learned.getJSONObject(i).getJSONArray("steps")), null);
+            JSONObject seq = learned.getJSONObject(i).optJSONObject("seq");
+            boolean blanks = seq != null && seq.getJSONArray("slots").length() > 0;
+            LinearLayout c = item(blanks ? "Sequence: " + seq.getString("template") : task, Memory.describe(learned.getJSONObject(i).getJSONArray("steps")), null);
             LinearLayout r = ui.row();
-            r.addView(ui.button("Run", true, () -> { if (Starter.run(this, task, null, null)) finish(); }));
+            r.addView(ui.button("Run", true, () -> {
+                if (!blanks) { if (Starter.run(this, task, null, null)) finish(); return; }
+                edit("Change what is different", task, "What to do", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, n -> { if (!n.isEmpty() && Starter.run(this, n, null, null)) finish(); });
+            }));
             r.addView(ui.button("Rename", false, () -> edit("Rename task", task, "What you will ask for", InputType.TYPE_CLASS_TEXT, n -> {
                 try { if (!n.isEmpty()) m.renameTask(task, n); } catch (JSONException e) { toast("Not renamed"); }
             })), ui.beside(8));

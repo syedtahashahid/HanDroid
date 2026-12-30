@@ -28,7 +28,7 @@ import org.json.JSONObject;
 final class AgentLoop extends Thread {
     private static final int MAX_STEPS = 40, MOST_STEPS = 200;
     /** Actions that are not available in show-me mode. */
-    private static final Set<String> ACTING = Set.of("tap", "tap_many", "long_press", "type_text", "swipe", "draw", "press", "open_file", "change_file", "run_shell", "doc_tool");
+    private static final Set<String> ACTING = Set.of("tap", "tap_many", "long_press", "type_text", "swipe", "draw", "press", "open_file", "change_file", "run_shell", "doc_tool", "run_sequence");
     private static final String SYSTEM =
         "You operate the user's Android phone to complete the task they gave. Each turn you get the on-screen elements as a "
         + "screen reader sees them: [number] kind \"name\" @x,y. A screenshot is attached only when the names are not enough. Call exactly one action per turn, then check the new screen before continuing.\n"
@@ -294,11 +294,15 @@ final class AgentLoop extends Thread {
                 });
             }
             String before = Chat.recap();
+            if (!o.teach()) sequences = memory.sequences();
+            StringBuilder known = new StringBuilder();
+            for (int i = 0; i < sequences.size(); i++) known.append('\n').append(i + 1).append(". ").append(Sequence.describe(sequences.get(i).getJSONObject("seq")));
             messages.put(new JSONObject().put("role", "system").put("content", SYSTEM + (o.voice ? VOICE + (mixed() ? MIXED : "") : "") + (o.teach() ? TEACH : o.planFirst ? PLAN : "")
                 + "\n\nToday is " + new SimpleDateFormat("EEEE d MMMM yyyy", Locale.ENGLISH).format(new Date()) + "."
                 + "\n\nInstalled apps you may use: " + service.appNames() + "."
                 + (memory.notes().isEmpty() ? "" : "\n\nThe user's saved preferences:\n" + memory.notes())
                 + (WorkspacePack.files(service, "").isEmpty() ? "" : "\n\nFiles in your workspace, newest first: " + WorkspacePack.files(service, ""))
+                + (known.length() == 0 ? "" : "\n\nSaved sequences. When one does what the user asks, call run_sequence first and fill in its {blanks}. Not when a fixed step names another person or thing than the user wants:" + known)
                 + (before.isEmpty() ? "" : "\n\nEarlier in this chat, for reference only:\n" + before)));
             if (widgetActive) {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
@@ -430,8 +434,9 @@ final class AgentLoop extends Thread {
                 .put(new JSONObject().put("type", "image_url").put("image_url", new JSONObject().put("url", "data:image/jpeg;base64," + o.attachment))));
             messages.put(attached);
         }
-        if (planOk && o.soFar == null) prefix += replay(request);
-        prefix += memory.hints(request);
+        String saved = planOk && o.soFar == null && o.attachment == null ? saved(request) : "";
+        if (saved.isEmpty() && planOk && o.soFar == null) saved = replay(request);
+        prefix += saved.isEmpty() ? memory.hints(request) : saved;
         for (int step = 1, limit = MAX_STEPS; ; step++) {
             if (step > limit) {
                 if (limit >= MOST_STEPS || !confirm("This is taking longer than usual (" + limit + " steps). Keep going?")) break;
@@ -614,13 +619,78 @@ final class AgentLoop extends Thread {
         else if (tool.equals("tap") && result.startsWith("Tap: ") || tool.equals("long_press") && result.startsWith("Long-press: "))
             step.put("name", result.substring(result.indexOf(' ') + 1)).put("label", known ? s.labels.get(e) : "")
                 // Only plain buttons may be repeated without the AI: a switch would flip the wrong way.
-                .put("nav", tool.equals("tap") && known && !s.switches.contains(e) && !a.optBoolean("risky"));
-        else if (tool.equals("type_text") && result.startsWith("Typed")) step.put("name", known ? "text field" : "");
+                .put("nav", tool.equals("tap") && known && !s.switches.contains(e) && !a.optBoolean("risky"))
+                .put("switch", known && s.switches.contains(e)).put("risky", a.optBoolean("risky") || known && Gate.hit(s.labels.get(e)) != null);
+        else if (tool.equals("type_text") && result.startsWith("Typed")) step.put("name", known ? "text field" : "").put("label", known ? s.labels.get(e) : "").put("value", a.optString("text"));
+        else if (tool.equals("open_file") && (result.startsWith("Opened ") || result.startsWith("Handed over ")))
+            step.put("name", a.optString("share_with")).put("share", a.optString("share_with")).put("value", a.optString("path"));
         else if (tool.equals("press") && result.startsWith("Pressed")) step.put("name", a.optString("button"));
         else if (tool.equals("tap_many") && result.startsWith("Pressed") || tool.equals("draw") && result.startsWith("Drew")) step.put("name", tool.equals("draw") ? "drawing" : "several buttons");
         else if (tool.equals("swipe") && result.startsWith("Swiped")) step.put("name", a.optInt("y2") < a.optInt("y1") ? "up" : "down");
         else return;
         trace.put(step);
+    }
+
+    /** Runs a saved sequence when the request has its exact wording. No AI is asked until it is through. */
+    private String saved(String request) throws Exception {
+        if (o.teach()) return "";
+        for (JSONObject t : memory.sequences()) {
+            java.util.Map<String, String> v = Sequence.match(t.getJSONObject("seq"), request);
+            if (v != null) return sequence(t, v) + "\n\n";
+        }
+        return "";
+    }
+
+    /** Performs the steps of a sequence. Each one passes the same checks as a step from the AI, and risky ones ask the user. */
+    private String sequence(JSONObject task, java.util.Map<String, String> values) throws Exception {
+        JSONArray steps = Sequence.bind(task.getJSONObject("seq"), values);
+        String problem = "";
+        StringBuilder did = new StringBuilder();
+        int i = 0;
+        for (; i < steps.length() && problem.isEmpty(); i++) {
+            JSONObject step = steps.getJSONObject(i), args = new JSONObject().put("reason", "");
+            String tool = step.getString("tool");
+            AgentService.Screen s = new AgentService.Screen();
+            if (tool.equals("open_app")) args.put("name", step.getString("name"));
+            else if (tool.equals("press")) args.put("button", step.getString("name"));
+            else if (tool.equals("open_file")) {
+                java.io.File f = WorkspacePack.file(service, step.getString("value"));
+                if (f == null || !f.isFile()) f = step.getString("value").contains("/") ? input(step.getString("value")) : Files.named(step.getString("value"));
+                if (f == null || !f.isFile()) { problem = "the file was not found"; break; }
+                args.put("path", f.getPath()).put("share_with", step.optString("share"));
+            } else {
+                int at = -1;
+                // Screens need a moment, and lists fill in late.
+                for (long end = SystemClock.uptimeMillis() + 5000; at < 0 && SystemClock.uptimeMillis() < end; ) {
+                    service.settle();
+                    if (userSpoke()) return "The saved sequence was interrupted by the user after: " + did + ".";
+                    if (!checkApp().isEmpty()) { problem = "the user did not allow this app"; break; }
+                    s = service.look(overlay, false);
+                    at = Sequence.find(step, s.labels);
+                }
+                if (!problem.isEmpty()) break;
+                if (at < 0 && !tool.equals("type_text")) { problem = "a control was not found"; break; }
+                if (at >= 0) args.put("element", at);
+                if (tool.equals("type_text")) args.put("text", step.getString("value"));
+                args.put("risky", step.optBoolean("risky"));
+                if (step.optBoolean("risky")) args.put("reason", "Saved sequence, after " + did);
+            }
+            if (userSpoke()) return "The saved sequence was interrupted by the user after: " + did + ".";
+            String result = act(tool, args, s);
+            boolean good = result.startsWith("Opened ") || result.startsWith("Handed over ") || result.startsWith("Tap: ") || result.startsWith("Long-press: ")
+                || result.startsWith("Typed") || result.startsWith("Pressed");
+            Log.w("PhoneAgent", "sequence step " + (i + 1) + "/" + steps.length() + " " + tool + (good ? "" : " stopped"));
+            if (!good) { problem = result; break; }
+            remember(tool, args, s, result);
+            taken++;
+            if (widgetActive) overlay.step(result);
+            Chat.step(result + " (sequence)");
+            did.append(did.length() == 0 ? "" : ", ").append(result);
+        }
+        if (problem.isEmpty()) return "A saved sequence has just done the whole task: " + did + ". Check the screen, then call finish. Do not repeat any of these steps.";
+        // A refusal by the user says nothing about the sequence itself.
+        if (!problem.startsWith("Refused") && !problem.contains("user") && !newInput()) memory.failed(task.getString("task"));
+        return "A saved sequence did " + (did.length() == 0 ? "nothing yet" : did) + ", then stopped at step " + (i + 1) + ": " + problem + ". Continue from the current screen without repeating finished steps.";
     }
 
     /** Repeats the opening steps of the very same request without asking the AI. Every step passes the usual safety checks. */
@@ -678,7 +748,7 @@ final class AgentLoop extends Thread {
         if (newInput()) throw new ModelApi.Redirected();
         JSONObject reply;
         try {
-            reply = api.chat(messages, tools(o.teach(), o.voice, o.planFirst), screen.jpeg != null || attached != null, Provider.Job.CONTROL, out::add);
+            reply = api.chat(messages, available(), screen.jpeg != null || attached != null, Provider.Job.CONTROL, out::add);
         } catch (IOException e) {
             if (screen.jpeg == null && attached == null) throw e;
             // Pictures are only a bonus: go on with the text list.
@@ -688,7 +758,7 @@ final class AgentLoop extends Thread {
             pictures = false;
             screen.jpeg = null;
             dropPictures(null);
-            reply = api.chat(messages, tools(o.teach(), o.voice, o.planFirst), false, Provider.Job.CONTROL, out::add);
+            reply = api.chat(messages, available(), false, Provider.Job.CONTROL, out::add);
         }
         out.end();
         return reply;
@@ -807,6 +877,19 @@ final class AgentLoop extends Thread {
             default: return "Invalid doc_tool action: " + op;
         }
     }
+
+    private JSONArray available() throws JSONException {
+        JSONArray t = tools(o.teach(), o.voice, o.planFirst);
+        return sequences.isEmpty() ? t : t.put(sequenceTool());
+    }
+
+    private static JSONObject sequenceTool() throws JSONException {
+        return tool("run_sequence", "Do a saved sequence of steps in one go", new JSONObject().put("number", p("integer", "Its number"))
+            .put("values", p("object", "A text for each {blank}, like {\"file\": \"a.pdf\"}")), "number");
+    }
+
+    /** What can be repeated with other values, numbered as the AI sees them. */
+    private List<JSONObject> sequences = List.of();
 
     /** What the chat shows for a step: the command rather than a long output. The AI always gets the full result. */
     private static String shown(String tool, JSONObject a, String result) {
@@ -927,6 +1010,14 @@ final class AgentLoop extends Thread {
                 if (every && !what.equals("delete") && !confirm("Change this file?\n\n" + what.replace('_', ' ') + ": " + f.getName())) return refused();
                 check();
                 return Files.change(service, what, f, to);
+            }
+            case "run_sequence": {
+                int n = a.getInt("number");
+                if (n < 1 || n > sequences.size()) return "Invalid call: there is no sequence " + n;
+                java.util.Map<String, String> v = new HashMap<>();
+                JSONObject given = a.optJSONObject("values");
+                if (given != null) for (java.util.Iterator<String> k = given.keys(); k.hasNext(); ) { String x = k.next(); v.put(x, given.getString(x)); }
+                return sequence(sequences.get(n - 1), v);
             }
             case "workspace_status": return WorkspacePack.status(service);
             case "doc_tool": return document(a);
