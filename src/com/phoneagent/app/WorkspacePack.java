@@ -35,38 +35,20 @@ final class WorkspacePack {
         return f;
     }
 
-    static boolean hasBusyBox(Context c) {
-        File b = new File(binDir(c), "busybox");
-        return b.isFile() && b.canExecute();
-    }
-
-    static boolean hasPython(Context c) {
-        File p = new File(binDir(c), "python3");
-        return p.isFile() && p.canExecute();
-    }
-
-    private static Boolean runs;
-
-    /** Android usually forbids apps to start programs from their own folder. Tried once, with a tiny script. */
-    static synchronized boolean canRunOwn(Context c) {
-        if (runs != null) return runs;
-        File f = new File(binDir(c), "probe");
-        try {
-            try (FileOutputStream out = new FileOutputStream(f)) { out.write("#!/system/bin/sh\nexit 0\n".getBytes(StandardCharsets.UTF_8)); }
-            f.setExecutable(true, true);
-            runs = new ProcessBuilder(f.getPath()).start().waitFor() == 0;
-        } catch (java.io.IOException e) { runs = false; }
-        catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
-        finally { f.delete(); }
-        return runs;
-    }
-
     /** A file in the workspace, or null when the path is not one. "path" is relative. */
     static File file(Context c, String path) {
         try {
             File work = workDir(c).getCanonicalFile(), f = (path.startsWith("/") ? new File(path) : new File(work, path)).getCanonicalFile();
             return f.getPath().startsWith(work.getPath() + "/") ? f : null;
         } catch (java.io.IOException e) { return null; }
+    }
+
+    /** Files directly in the workspace, newest first. */
+    static File[] all(Context c) {
+        File[] all = workDir(c).listFiles(File::isFile);
+        if (all == null) return new File[0];
+        java.util.Arrays.sort(all, (x, y) -> Long.compare(y.lastModified(), x.lastModified()));
+        return all;
     }
 
     /** The user's own results, newest first. */
@@ -81,28 +63,64 @@ final class WorkspacePack {
 
     static String status(Context c) {
         String files = files(c, "");
-        boolean own = canRunOwn(c);
         return "Shell ready: sh, awk, sed, grep, sort, cut, tr, bc, find, tar, unzip, gzip, curl\n"
-            + "Python: " + (own && hasPython(c) ? "ready" : own ? "not installed" : "not available, Android does not let apps run downloaded programs. Use awk or bc") + "\n"
+            + "Python: ready through run_python, with numpy, pandas, matplotlib, openpyxl, docx, pptx, pypdf, fpdf and PIL\n"
             + "Phone storage: " + (Files.access() ? "/sdcard" : "not allowed yet") + "\n"
             + "Workspace files: " + (files.isEmpty() ? "none" : files);
     }
 
-    /** Imports a local arm64 tar/tar.gz/tar.bz2 runtime archive into workspace root (extracting bin/ and lib/). */
-    static String importRuntime(Context c, File archive) {
-        if (archive == null || !archive.isFile()) return "Archive not found: " + (archive == null ? "null" : archive.getAbsolutePath());
-        binDir(c);
-        Result r = exec(c, "tar -xf \"" + archive.getAbsolutePath().replace("\"", "\\\"") + "\" -C \"" + root(c).getAbsolutePath() + "\" && chmod 755 \"" + binDir(c).getAbsolutePath() + "\"/* 2>/dev/null || true", 60);
-        return r.code == 0 ? "Imported runtime from " + archive.getName() + ".\n" + status(c) : "Import failed:\n" + r.summary();
+    /** Tries the shell and the main Python libraries. */
+    static String selfTest(Context c) {
+        String shell = run(c, "echo shell ok", 10).summary();
+        try {
+            long began = android.os.SystemClock.uptimeMillis();
+            PyBox.Result r = PyBox.run(c, TEST, new java.util.HashMap<>(), 120, () -> {});
+            for (String f : r.files) if (f.startsWith("selftest")) new File(workDir(c), f).delete();
+            return shell + "\nPython exit=" + r.status + " after " + (android.os.SystemClock.uptimeMillis() - began) + " ms\n" + r.output + r.problem + "\nFiles: " + r.files;
+        } catch (java.io.IOException | InterruptedException e) { return shell + "\nPython: " + e; }
     }
 
-    /** Runs a quick built-in sanity check of shell, toybox, awk, and optional python3. */
-    static String selfTest(Context c) {
-        String cmd = "echo \"sh=ok\"; toybox --version 2>/dev/null || echo \"toybox=ok\"; "
-            + "awk 'BEGIN{print \"awk=ok\"}'; "
-            + "if command -v python3 >/dev/null 2>&1; then python3 --version; else echo \"python3=not installed\"; fi";
-        return run(c, cmd, 10).summary();
-    }
+    private static final String TEST = String.join("\n",
+        "import sys, time, os; t = time.time()",
+        "def ok(name, f):",
+        "    global t",
+        "    try: r = f()",
+        "    except BaseException as e: r = 'FAIL %s: %s' % (type(e).__name__, str(e)[:200])",
+        "    print('%s %s (%d ms)' % (name, r or 'ok', (time.time() - t) * 1000)); t = time.time()",
+        "def data():",
+        "    import pandas as pd",
+        "    d = pd.DataFrame({'fruit': ['apple', 'mango'], 'price': [2.5, 4]}); d.to_csv('selftest.csv', index=False)",
+        "    assert pd.read_csv('selftest.csv').price.mean() == 3.25",
+        "    d.to_excel('selftest.xlsx', index=False); assert len(pd.read_excel('selftest.xlsx')) == 2",
+        "def chart():",
+        "    import matplotlib.pyplot as plt",
+        "    plt.bar(['a', 'b'], [1, 2]); plt.title('Test'); plt.savefig('selftest.png'); plt.close(); assert os.path.getsize('selftest.png') > 3000",
+        "    plt.figure().add_subplot(projection='3d'); plt.close()",
+        "def word():",
+        "    import docx",
+        "    d = docx.Document(); d.add_heading('Test'); d.save('selftest.docx'); assert docx.Document('selftest.docx').paragraphs[0].text == 'Test'",
+        "def slides():",
+        "    import pptx",
+        "    p = pptx.Presentation(); p.slides.add_slide(p.slide_layouts[0]); p.save('selftest.pptx')",
+        "def pdf():",
+        "    import fpdf, pypdf",
+        "    p = fpdf.FPDF(); p.add_page(); p.set_font('Helvetica', size=16); p.cell(text='Hello'); p.output('selftest.pdf')",
+        "    assert 'Hello' in pypdf.PdfReader('selftest.pdf').pages[0].extract_text()",
+        "def picture():",
+        "    from PIL import Image",
+        "    Image.new('RGB', (50, 50), 'red').save('selftest.jpg'); assert Image.open('selftest.jpg').size == (50, 50)",
+        "def solve():",
+        "    import numpy as np",
+        "    assert np.allclose(np.linalg.solve([[2., 0], [0, 4]], [2, 4]), 1)",
+        "def closed():",
+        "    import socket",
+        "    try: socket.create_connection(('1.1.1.1', 443), 3); return 'FAIL: internet is open'",
+        "    except OSError: pass",
+        "    for p in ('/data/data/com.phoneagent.app', '/data/user/0/com.phoneagent.app/shared_prefs', '/sdcard/Download'):",
+        "        try: os.listdir(p); return 'FAIL: can read ' + p",
+        "        except OSError: pass",
+        "print('Python', sys.version.split()[0])",
+        "for f in (solve, data, chart, word, slides, pdf, picture, closed): ok(f.__name__, f)");
 
     /** Deletes user-created files inside workspace/work (preserving storage symlinks). */
     static int clearWork(Context c) {
@@ -148,10 +166,6 @@ final class WorkspacePack {
             env.put("DOWNLOADS", "/sdcard/Download");
             env.put("DOCUMENTS", "/sdcard/Documents");
             env.put("PICTURES", "/sdcard/Pictures");
-            if (hasPython(c)) {
-                env.put("PYTHONHOME", root(c).getAbsolutePath());
-                env.put("PYTHONPATH", workDir(c).getAbsolutePath());
-            }
             Process p = pb.start();
             p.getOutputStream().close(); // A command that waits for typing ends at once.
             ByteArrayOutputStream buf = new ByteArrayOutputStream();

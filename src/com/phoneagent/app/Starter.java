@@ -60,6 +60,7 @@ final class Starter {
         AgentLoop.Options o = Prefs.options(a);
         if (o == null) return false;
         o.voice = true;
+        o.inApp = a instanceof MainActivity;
         Context app = a.getApplicationContext();
         afterResting(() -> TalkService.begin(a, () -> {
             AgentService s = AgentService.instance;

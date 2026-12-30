@@ -43,6 +43,9 @@ public class MainActivity extends Activity {
     private TextView title, safety, plan;
     private EditText box;
     private ImageView go, mic;
+    /** What a spoken conversation is doing, while it stays in the app. */
+    private LinearLayout live;
+    private TextView liveText;
     private String picture;
     private final Set<String> opened = new HashSet<>();
     private final Runnable later = this::draw;
@@ -113,6 +116,15 @@ public class MainActivity extends Activity {
     private View composer() {
         LinearLayout c = ui.column();
         c.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(10));
+        live = ui.row();
+        live.setVisibility(View.GONE);
+        live.setBackground(ui.shape(ui.card, 18));
+        live.setPadding(ui.dp(16), ui.dp(6), ui.dp(6), ui.dp(6));
+        liveText = ui.text("", 15, ui.text);
+        liveText.setMaxLines(3);
+        live.addView(liveText, Ui.rest());
+        live.addView(ui.button("End", false, () -> { AgentService s = AgentService.instance; if (s != null) s.stopTask("End in the chat"); }));
+        c.addView(live, ui.wide(0));
         LinearLayout chips = ui.row();
         safety = chip(() -> new AlertDialog.Builder(this).setTitle("Safety").setSingleChoiceItems(Prefs.SAFETY, Prefs.safety(this), (d, i) -> {
             Prefs.of(this).edit().putInt("safety", i).apply();
@@ -122,7 +134,7 @@ public class MainActivity extends Activity {
         plan = chip(() -> { Prefs.of(this).edit().putBoolean("plan", !Prefs.plan(this)).apply(); chips(); });
         chips.addView(safety);
         chips.addView(plan, ui.beside(8));
-        c.addView(chips);
+        c.addView(chips, ui.wide(6));
         attached = ui.row();
         attached.setVisibility(View.GONE);
         attached.addView(ui.text("Picture added", 14, ui.text), Ui.rest());
@@ -174,6 +186,8 @@ public class MainActivity extends Activity {
 
     private void send() {
         String t = box.getText().toString().trim();
+        AgentService now = AgentService.instance;
+        if (!t.isEmpty() && picture == null && now != null && now.tell(t)) { box.setText(""); return; }
         if (t.isEmpty() || !Starter.run(this, t, picture, null)) return;
         box.setText("");
         attach(null);
@@ -230,6 +244,16 @@ public class MainActivity extends Activity {
         AlwaysService.start(this);
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        if (AgentService.instance != null) AgentService.instance.inChat(true);
+    }
+
+    @Override protected void onStop() {
+        if (AgentService.instance != null) AgentService.instance.inChat(false);
+        super.onStop();
+    }
+
     @Override protected void onPause() {
         Chat.listener = null;
         main.removeCallbacks(later);
@@ -252,6 +276,9 @@ public class MainActivity extends Activity {
 
     private void draw() {
         chips();
+        String talk = Chat.live;
+        live.setVisibility(talk == null ? View.GONE : View.VISIBLE);
+        if (talk != null) liveText.setText(talk);
         boolean ok = Starter.setUp(this);
         setup.removeAllViews();
         if (!ok) {

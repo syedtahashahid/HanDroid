@@ -338,7 +338,7 @@ public class PageActivity extends Activity {
     }
 
     private void workspace() {
-        body.addView(ui.text("A private folder where Handroid runs shell commands and works on documents, without opening other apps. Files you share from here are copied to Download/Handroid.", 14, ui.soft));
+        body.addView(ui.text("A private folder where Handroid runs shell and Python scripts and works on documents, without opening other apps. Python runs in a sandbox: it has no internet and only sees the files of the task. Files you share from here are copied to Download/Handroid.", 14, ui.soft));
         TextView st = ui.text(WorkspacePack.status(this), 13, ui.text);
         st.setTypeface(Typeface.MONOSPACE);
         body.addView(st, ui.wide(12));
@@ -351,19 +351,8 @@ public class PageActivity extends Activity {
                 main.post(() -> { out.setText(res); st.setText(WorkspacePack.status(this)); });
             }).start();
         }), ui.wide(12));
-        if (WorkspacePack.canRunOwn(this)) body.addView(ui.button("Import Python/BusyBox from Downloads", false, () -> {
-            java.io.File dl = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
-            java.io.File tar = new java.io.File(dl, "handroid-python-arm64.tar.gz");
-            if (!tar.exists()) tar = new java.io.File(dl, "handroid-python-arm64.tar.bz2");
-            final java.io.File src = tar;
-            out.setText("Importing " + src.getName() + "…");
-            new Thread(() -> {
-                String res = WorkspacePack.importRuntime(this, src);
-                main.post(() -> { out.setText(res); st.setText(WorkspacePack.status(this)); });
-            }).start();
-        }), ui.wide(8));
         body.addView(ui.button("Clear workspace files", false, () ->
-            new AlertDialog.Builder(this).setTitle("Clear workspace?").setMessage("Deletes temporary files in workspace/work (keeps storage links and installed tools).")
+            new AlertDialog.Builder(this).setTitle("Clear workspace?").setMessage("Deletes the files Handroid made here. Copies in Download/Handroid stay.")
                 .setPositiveButton("Clear", (d, w) -> { int n = WorkspacePack.clearWork(this); toast("Removed " + n + " item(s)"); })
                 .setNegativeButton("Cancel", null).show()), ui.wide(8));
         body.addView(out, ui.wide(12));

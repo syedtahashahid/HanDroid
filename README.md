@@ -1,6 +1,6 @@
 # Handroid
 
-**Version 2.1.0** (31 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
+**Version 2.2.0** (31 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
 
 An Android app that you talk to while it does tasks on your phone. You can also type a request, such as "open Clock and show my alarms". An AI model reads the screen and chooses each step; the app taps, types and swipes.
 
@@ -135,10 +135,11 @@ These rules reduce risk. They do not guarantee safety, and text on screen could 
 
 ## Build
 
-Requires Linux or macOS, Python 3, JDK 17 or newer, and the Android SDK. There is no Gradle and no Android Studio project. The first build downloads the speech library and checks it.
+Requires Linux, Python 3.12 or newer, JDK 17 or newer, and the Android SDK. There is no Gradle and no Android Studio project. The first build downloads the speech library, Python and its libraries (exact files, checked by hash; see `python/sources.lock`). The build currently needs an x86-64 Linux computer, because it compiles the Python libraries with the same Python version.
 
 ```bash
 sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+export ANDROID_NDK=/path/to/android-ndk-r30   # from developer.android.com/ndk/downloads
 export ANDROID_HOME=/path/to/android-sdk
 export JSON_JAR=/path/to/org.json.jar   # optional, adds the reply and chat tests
 ./build.sh
@@ -322,6 +323,7 @@ All in `src/com/phoneagent/app/`.
 | `App.java` | Start of the app |
 | **Screens and data** | |
 | `MainActivity.java`, `PageActivity.java` | Chat, and all pages behind it |
+| `PyBox.java`, `PyService.java`, `python/` | The Python sandbox: sending a script and its files, the isolated process, the in-memory folder and the packing script |
 | `Overlay.java`, `Ui.java` | Floating panel and drawings; colours and shared parts |
 | `Chat.java`, `Chats.java` | The open chat and saved chats |
 | `Prefs.java`, `Stats.java` | Settings and statistics |
@@ -386,6 +388,7 @@ These passed the automatic checks where possible but have not been tried on a ph
 
 | Version | Changes |
 |---|---|
+| 2.2.0 | Python 3.13 inside the app, with numpy, pandas, matplotlib, openpyxl, python-docx, python-pptx, pypdf, fpdf2 and Pillow (`run_python`). Scripts run in Android's isolated process: no internet, and only the files of the task. Talking stays in the chat until another app is needed |
 | 2.1.0 | Sequences: a task that worked is saved with blanks, such as "Send {file} to {choice} in whatsapp", and runs again with other values and far fewer AI calls |
 | 2.0.1 | Typed tasks stay in the chat, without the panel, until an app is needed. Faster file search and sharing from the workspace. Overloaded models are skipped. Stricter shell and document rules |
 | 2.0.0 | Verified NVIDIA multi-model routing (`nemotron-3-ultra`, `inkling-2-small`, `qwen4-35b-a3b`, `nemotron-3-nano-omni`), native Termux-like workspace (`run_shell`, `workspace_status`, `doc_tool` for CSV/ZIP/DOCX/text, shared storage links), **Workspace & Python** settings page, and chat-first mode (transitions to floating widget only when app/screen control starts) |
@@ -407,6 +410,12 @@ Listening to one voice uses:
 - [WeSpeaker](https://github.com/wenet-e2e/wespeaker) ResNet34-LM, trained on VoxCeleb
 - [Zipformer keyword model](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models) trained on GigaSpeech, by the sherpa-onnx project
 - [Silero VAD](https://github.com/snakers4/silero-vad), MIT
+
+The Python sandbox uses:
+
+- [Python](https://www.python.org) (PSF License) and Android builds of its libraries by [Chaquopy](https://chaquo.com/chaquopy/) (MIT)
+- numpy, pandas, matplotlib, Pillow, lxml, openpyxl, python-docx, python-pptx, XlsxWriter, pypdf, fonttools and others under their own permissive licenses
+- [fpdf2](https://github.com/py-pdf/fpdf2) and [python-bidi](https://github.com/MeirKriheli/python-bidi), LGPL, included unchanged
 
 ## License
 

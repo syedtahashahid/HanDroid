@@ -35,11 +35,14 @@ if [ -n "${JSON_JAR:-}" ]; then
   java -cp "build/test:$JSON_JAR" com.phoneagent.app.ChatsTest
   java -cp "build/test:$JSON_JAR" com.phoneagent.app.SequenceTest
 fi
+# Python and its libraries for the sandbox: fetched once and checked.
+python3 python/pack.py
+libs/py-dl/host/python/bin/python3.13 tests/test_vfs.py
 "$BT/aapt2" compile --dir res -o build/res.zip
 mkdir -p build/gen; "$BT/aapt2" link --java build/gen -o build/raw.apk -I "$JAR" --manifest AndroidManifest.xml build/res.zip
 javac -encoding UTF-8 -Xlint:-options -source 17 -target 17 -classpath "$JAR:$L/sherpa.jar" -d build/classes src/com/phoneagent/app/*.java build/gen/com/phoneagent/app/R.java
 "$BT/d8" --release --min-api 30 --lib "$JAR" --output build/dex $(find build/classes -name '*.class') $L/sherpa.jar
-python3 -I -c 'import zipfile;z=zipfile.ZipFile("build/raw.apk","a",zipfile.ZIP_DEFLATED);z.write("build/dex/classes.dex","classes.dex");z.write("libs/libsherpa-onnx-jni.so","lib/arm64-v8a/libsherpa-onnx-jni.so");z.close()'
+python3 -I -c 'import zipfile;z=zipfile.ZipFile("build/raw.apk","a",zipfile.ZIP_DEFLATED);z.write("build/dex/classes.dex","classes.dex");z.write("libs/libsherpa-onnx-jni.so","lib/arm64-v8a/libsherpa-onnx-jni.so");import glob,os;[z.write(f,"lib/arm64-v8a/"+os.path.basename(f)) for f in sorted(glob.glob("libs/py/*.so"))];z.close()'
 "$BT/zipalign" -f -p 4 build/raw.apk build/aligned.apk
 # Keep signing/ safe and private: updates must be signed with the same key.
 if [ ! -f signing/key.p12 ]; then

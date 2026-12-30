@@ -28,7 +28,7 @@ import org.json.JSONObject;
 final class AgentLoop extends Thread {
     private static final int MAX_STEPS = 40, MOST_STEPS = 200;
     /** Actions that are not available in show-me mode. */
-    private static final Set<String> ACTING = Set.of("tap", "tap_many", "long_press", "type_text", "swipe", "draw", "press", "open_file", "change_file", "run_shell", "doc_tool", "run_sequence");
+    private static final Set<String> ACTING = Set.of("tap", "tap_many", "long_press", "type_text", "swipe", "draw", "press", "open_file", "change_file", "run_shell", "run_python", "doc_tool", "run_sequence");
     private static final String SYSTEM =
         "You operate the user's Android phone to complete the task they gave. Each turn you get the on-screen elements as a "
         + "screen reader sees them: [number] kind \"name\" @x,y. A screenshot is attached only when the names are not enough. Call exactly one action per turn, then check the new screen before continuing.\n"
@@ -36,8 +36,15 @@ final class AgentLoop extends Thread {
         + "Tasks about files, documents, data, text or calculations need no app: do them with doc_tool, run_shell and the file tools. "
         + "Go straight to the right app from the installed list with open_app; never hunt for icons on the home screen.\n"
         + "- Your workspace is a private folder where relative paths start. Create files with doc_tool write_text, not with echo. The shell is Android's sh with awk, sed, grep, "
-        + "sort, bc, find, unzip and tar. Python, pip, apt and other downloads are not available: never look for them or try to install them. Do the whole job in one command "
-        + "where possible, check its output once, then finish. Phone storage is /sdcard. Put results the user wants to keep in /sdcard/Download.\n"
+        + "sort, bc, find, unzip and tar. Phone storage is /sdcard.\n"
+        + "- For data, spreadsheets, charts, PDF, Word, PowerPoint, pictures and longer calculations use run_python: Python 3.13 with numpy, pandas, matplotlib, openpyxl, docx, pptx, "
+        + "pypdf, fpdf (fpdf2), PIL, lxml, arabic_reshaper and bidi. Its folder holds your workspace files; phone files must be named in files. It has no internet, and pip and other programs are not "
+        + "available. Urdu and other scripts need a font from /system/fonts. Write the whole job as one script, print what you need to know, correct errors once or twice, then finish. "
+        + "List files the user wants to have in save.\n"
+        + "- Make PDF files with fpdf in run_python, never by printing from Chrome or another app. If run_python itself does not work, say so and stop instead of looking for another way.\n"
+        + "- Before making a document that needs facts only the user has, such as an invoice, letter, CV or quotation, call ask_user once with one short question that names everything missing "
+        + "(for an invoice: from whom, to whom, items with prices, currency, date or number). Look in the chat, saved preferences and workspace first. Never invent names, amounts or bank details. "
+        + "If the user wants a sample, or says you should choose, use clearly marked example values.\n"
         + "- To send or share any file, also one from your workspace, call open_file with share_with at once, then choose the receiver. Never search for it inside the other app.\n"
         + "- When the user states a lasting preference or asks you to remember something, call remember. Follow saved preferences "
         + "unless the request says otherwise.\n"
@@ -92,6 +99,8 @@ final class AgentLoop extends Thread {
         Provider provider;
         String key, task, language = "en-US";
         boolean voice, pictures, planFirst, fast;
+        /** Started from the chat, so it stays there until another app is needed. */
+        boolean inApp;
         int safety = Prefs.RISKY;
         /** A picture the user added to a typed task, as base64 JPEG. */
         String attachment;
@@ -110,6 +119,23 @@ final class AgentLoop extends Thread {
     private boolean pictures;
     private volatile Voice voice;
     private volatile boolean cancelled, halt, widgetActive;
+    /** Handroid's own chat is on the screen. */
+    private volatile boolean here;
+
+    /** The user opened or left the chat. A conversation follows them: in the chat, or in the panel over other apps. */
+    void inChat(boolean on) {
+        here = on;
+        if (!o.voice || o.teach() || cancelled) return;
+        if (!on) overlay.tuck(false);
+        else if (idle || !widgetActive) { widgetActive = false; overlay.tuck(true); }
+    }
+
+    /** Words typed in the chat during a conversation. */
+    boolean tell(String text) {
+        if (!o.voice || resting || cancelled) return false;
+        hear(text);
+        return true;
+    }
     /** Waiting for a tap on the bubble, with the microphone off. */
     volatile boolean resting;
     private String done;
@@ -138,8 +164,11 @@ final class AgentLoop extends Thread {
         approved.addAll(memory.alwaysAllowed());
         overlay = new Overlay(s, () -> cancel("Stop button"), this::hear, this::touched);
         // A typed task stays in the chat until it needs another app.
-        widgetActive = options.voice || options.teach();
+        // So does a conversation that was started in the app.
+        here = options.inApp;
+        widgetActive = options.voice && !here || options.teach();
         overlay.quiet = !widgetActive;
+        overlay.talk = options.voice;
         api = new ModelApi(o.provider, o.key, this::trouble, ModelTest.order(s, o.provider));
         api.meter = (m, ms, in, out, exact) -> Stats.add(s, m, ms, in, out, exact);
         if (o.fast) api.patience = 2500;
@@ -347,6 +376,7 @@ final class AgentLoop extends Thread {
         if (goQuiet) return null;
         halt = false;
         idle = true;
+        if (here && !o.teach()) { widgetActive = false; overlay.tuck(true); }
         overlay.state(Overlay.LISTENING);
         overlay.show("Listening…");
         long began = SystemClock.uptimeMillis();
@@ -364,6 +394,8 @@ final class AgentLoop extends Thread {
 
     /** Turns the microphone off and waits as a small bubble. False when the session should end. */
     private boolean rest() throws InterruptedException {
+        // In the chat, the microphone button starts the next conversation.
+        if (here) return false;
         voice.quiet();
         voice.pause(true);
         TalkService.listening(service, false);
@@ -397,6 +429,7 @@ final class AgentLoop extends Thread {
         list = new JSONArray();
         if (!o.voice) userWords.append(request).append('\n');
         overlay.clearSteps();
+        if (!widgetActive) overlay.show("Working…");
         String result = "It could not finish";
         try {
             result = steps(request);
@@ -555,7 +588,7 @@ final class AgentLoop extends Thread {
         if (tool.equals("wait") || tool.equals("finish") || tool.equals("ask_user") || tool.equals("propose_plan") || tool.equals("go_quiet")
             || tool.equals("workspace_status") || tool.equals("doc_tool") || tool.equals("read_file") || tool.equals("find_files")) return false;
         String what = tool + a.opt("element") + "," + a.opt("x") + "," + a.opt("y") + a.opt("button") + a.opt("name") + a.opt("text") + a.opt("note")
-            + a.opt("y1") + a.opt("y2") + a.opt("command") + a.opt("path") + a.opt("action");
+            + a.opt("y1") + a.opt("y2") + a.opt("command") + a.opt("code") + a.opt("path") + a.opt("action");
         return tried.merge(what + "\n" + s.pkg + "\n" + s.text, 1, Integer::sum) > 2;
     }
 
@@ -826,7 +859,7 @@ final class AgentLoop extends Thread {
     private void activateWidget(boolean goHome) throws InterruptedException {
         if (widgetActive) return;
         widgetActive = true;
-        overlay.quiet = false;
+        overlay.tuck(false);
         if (goHome) {
             service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
             service.settle();
@@ -891,6 +924,45 @@ final class AgentLoop extends Thread {
     /** What can be repeated with other values, numbered as the AI sees them. */
     private List<JSONObject> sequences = List.of();
 
+    /** Runs a script in the sandbox. It only gets the workspace files and the files named in the call. */
+    private String python(JSONObject a) throws Exception {
+        String code = a.getString("code");
+        Map<String, java.io.File> files = new java.util.LinkedHashMap<>();
+        long size = 0;
+        JSONArray named = a.optJSONArray("files"), save = a.optJSONArray("save");
+        StringBuilder left = new StringBuilder();
+        for (int i = 0; named != null && i < named.length(); i++) {
+            java.io.File f = input(named.getString(i));
+            if (f == null) return NO_PHONE_FILE;
+            if (!f.isFile()) return "There is no file " + named.getString(i) + ". Use find_files.";
+            if (inWorkspace(f)) continue;
+            if (!mayRead(f.getName())) return refused();
+            if ((size += f.length()) > PyBox.MAX_IN) return "The files are too large for Python: at most 60 MB together.";
+            files.put(f.getName(), f);
+        }
+        for (java.io.File f : WorkspacePack.all(service)) {
+            if (files.containsKey(f.getName())) continue;
+            if (size + f.length() > PyBox.MAX_IN) { left.append(left.length() == 0 ? "" : ", ").append(f.getName()); continue; }
+            size += f.length();
+            files.put(f.getName(), f);
+        }
+        if (every && !confirm("Run this Python script?\n\n" + (code.length() > 1500 ? code.substring(0, 1500) + "…" : code))) return refused();
+        check();
+        PyBox.Result r = PyBox.run(service, code, files, a.optInt("timeout_seconds", PyBox.DEFAULT_S), this::check);
+        StringBuilder b = new StringBuilder("exit=").append(r.status == -1 ? "none" : r.status);
+        if (!r.output.isEmpty()) b.append('\n').append(r.output.trim());
+        if (!r.problem.isEmpty()) b.append('\n').append(r.problem);
+        if (!r.files.isEmpty()) b.append("\nWritten to the workspace: ").append(String.join(", ", r.files));
+        if (left.length() > 0) b.append("\nNot given to Python, too large: ").append(left);
+        for (int i = 0; r.status == 0 && save != null && i < save.length(); i++) {
+            java.io.File f = WorkspacePack.file(service, save.getString(i));
+            if (f == null || !f.isFile()) b.append("\nNot saved, no such file: ").append(save.getString(i));
+            else if (!Files.access()) { b.append("\nNot saved to the phone. ").append(Files.NO_ACCESS); break; }
+            else b.append("\nSaved for the user: Download/Handroid/").append(Files.publish(f).getName());
+        }
+        return b.toString();
+    }
+
     /** What the chat shows for a step: the command rather than a long output. The AI always gets the full result. */
     private static String shown(String tool, JSONObject a, String result) {
         String r = result.trim();
@@ -898,6 +970,7 @@ final class AgentLoop extends Thread {
             String c = a.optString("command").trim().split("\n")[0];
             r = "$ " + (c.length() > 90 ? c.substring(0, 90) + "…" : c) + "\n" + r.replaceFirst("^exit=0\\s*", "");
         }
+        if (tool.equals("run_python")) r = "Python\n" + r.replaceFirst("^exit=0\\s*", "");
         return r.length() > 300 ? r.substring(0, 300) + "…" : r;
     }
 
@@ -1021,6 +1094,7 @@ final class AgentLoop extends Thread {
             }
             case "workspace_status": return WorkspacePack.status(service);
             case "doc_tool": return document(a);
+            case "run_python": return python(a);
             case "run_shell": {
                 String cmd = a.getString("command");
                 String block = ShellGuard.blocked(cmd);
@@ -1390,6 +1464,10 @@ final class AgentLoop extends Thread {
         t.add(tool("change_file", "Copy, move or rename, delete a file, or make a folder", new JSONObject().put("action", p("string", "What").put("enum", new JSONArray(List.of("copy", "move", "delete", "new_folder"))))
             .put("path", p("string", "File or new folder")).put("to", p("string", "New folder or path, for copy and move"))
             .put("reason", p("string", "Short reason")), "action", "path"));
+        t.add(tool("run_python", "Run a Python script in a sandbox, without opening any app", new JSONObject().put("code", p("string", "The whole script"))
+            .put("files", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string")).put("description", "Phone files it needs, from find_files. They appear under their plain names"))
+            .put("save", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string")).put("description", "Files it writes that the user should get, in Download/Handroid"))
+            .put("timeout_seconds", p("integer", "At most 240, normally 60")), "code"));
         t.add(tool("workspace_status", "List the files in your workspace and what the shell can do. Rarely needed.", new JSONObject()));
         t.add(tool("doc_tool", "Create a text or CSV file, or inspect and change CSV, text, ZIP and DOCX files. Safer than the shell for text with quotes.", new JSONObject()
             .put("action", p("string", "Operation").put("enum", new JSONArray(List.of("write_text", "csv_summary", "csv_filter", "text_replace", "zip_list", "docx_text"))))
@@ -1400,7 +1478,7 @@ final class AgentLoop extends Thread {
             .put("replace", p("string", "Replacement text for text_replace"))
             .put("out_path", p("string", "Optional output file path"))
             .put("max_rows", p("integer", "Max sample rows for csv_summary")), "action", "path"));
-        t.add(tool("run_shell", "Run a shell command in your workspace, without opening any app. Several steps can go in one command. No Python.", new JSONObject()
+        t.add(tool("run_shell", "Run a shell command in your workspace, without opening any app. Several steps can go in one command. For Python use run_python.", new JSONObject()
             .put("command", p("string", "Shell command to run in the workspace"))
             .put("timeout_seconds", p("integer", "Optional timeout 1-120 seconds")), "command"));
         t.add(tool("ask_user", "Ask the user a question", new JSONObject().put("question", p("string", "Question")), "question"));

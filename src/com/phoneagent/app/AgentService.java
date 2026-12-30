@@ -94,6 +94,11 @@ public class AgentService extends AccessibilityService {
     /** Wakes a resting conversation. False when there is none. */
     boolean wakeBubble() { AgentLoop l = loop; return resting() && l.wakeBubble(); }
 
+    void inChat(boolean on) { AgentLoop l = loop; if (running()) l.inChat(on); }
+
+    /** Gives typed words to a running conversation. False when there is none. */
+    boolean tell(String text) { AgentLoop l = loop; return running() && l.tell(text); }
+
     void stopTask(String why) { AgentLoop l = loop; if (l != null) l.cancel(why); }
 
     Point size() {

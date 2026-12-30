@@ -68,6 +68,10 @@ final class Chat {
 
     static void refresh() { changed(); }
 
+    /** What a conversation inside the app is doing now, such as "Listening…". Null when there is none. */
+    static volatile String live;
+    static void live(String s) { live = s; changed(); }
+
     private static void changed() {
         MAIN.removeCallbacks(TELL);
         MAIN.postDelayed(TELL, 60);

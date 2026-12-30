@@ -51,6 +51,22 @@ final class Overlay {
     private boolean closed;
     /** No panel while the work happens in the chat. Questions to the user still appear. */
     volatile boolean quiet;
+    /** A spoken conversation: while there is no panel, its state is shown in the chat. */
+    volatile boolean talk;
+    private volatile String last = "Listening…";
+
+    /** Moves a conversation between the chat and the panel. */
+    void tuck(boolean in) {
+        if (quiet == in) return;
+        quiet = in;
+        Chat.live(in ? last : null);
+        main.post(() -> {
+            if (!in) { if (!closed && bar == null) { build(); status.setText(last); } return; }
+            closeTypeBox();
+            if (bar != null) wm.removeView(bar);
+            bar = null;
+        });
+    }
     private final Consumer<String> onTyped;
     private Runnable resume;
     volatile int kind = NONE;
@@ -92,6 +108,7 @@ final class Overlay {
 
     /** Shows what is happening now. Tap the panel for the list of steps, drag it to move it. */
     void show(String s) {
+        if (quiet && talk) { last = s; Chat.live(s); }
         main.post(() -> {
             if (closed || quiet || resume != null) return;
             if (bar == null) build();
@@ -107,6 +124,7 @@ final class Overlay {
 
     /** Live captions of both sides of the conversation. */
     void caption(String who, String text) {
+        if (quiet && talk) Chat.live(who.equals("You") ? "You: " + text : last);
         main.post(() -> {
             if (bar == null) return;
             captions.setText(who + ": " + text);
@@ -464,6 +482,7 @@ final class Overlay {
     }
 
     void close() {
+        if (talk) Chat.live(null);
         ArrayBlockingQueue<String> q = pending;
         if (q != null) q.offer(CANCEL);
         main.post(() -> {
