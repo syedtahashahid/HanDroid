@@ -1,0 +1,16 @@
+# Build output
+build/
+libs/
+*.apk
+# Never publish: signing key, API keys, phone screenshots
+signing/
+*.p12
+*.jks
+*.keystore
+.env
+test-output/
+# Tools and editors
+toolchain/
+local.properties
+.idea/
+.vscode/

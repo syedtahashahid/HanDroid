@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="talk" android:icon="@drawable/icon" android:shortcutShortLabel="@string/talk">
+        <intent android:action="talk" android:targetPackage="com.phoneagent.app" android:targetClass="com.phoneagent.app.RunActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="chats" android:icon="@drawable/icon" android:shortcutShortLabel="@string/chats">
+        <intent android:action="chats" android:targetPackage="com.phoneagent.app" android:targetClass="com.phoneagent.app.PageActivity" />
+    </shortcut>
+</shortcuts>

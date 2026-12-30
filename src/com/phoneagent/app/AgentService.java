@@ -1,0 +1,385 @@
+package com.phoneagent.app;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Path;
+import android.graphics.Point;
+import android.graphics.Rect;
+import android.hardware.HardwareBuffer;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Base64;
+import android.view.Display;
+import android.view.KeyEvent;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+/** The app's eyes and hands: reads the screen and performs gestures. */
+public class AgentService extends AccessibilityService {
+    static volatile AgentService instance;
+    private volatile AgentLoop loop;
+    volatile long lastChange, lastClick;
+
+    /** One look at the screen. */
+    static final class Screen {
+        String pkg = "";
+        boolean hasPassword;
+        boolean hasMoneyApp;
+        /** A settings, permission or installer screen: nothing on it is read. */
+        boolean hidden;
+        /** Controls with a readable name, to judge whether the list describes the screen well. */
+        int named;
+        String jpeg;
+        final StringBuilder text = new StringBuilder();
+        final List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+        final List<String> labels = new ArrayList<>();
+        /** Numbers of the elements that can be on or off. */
+        final Set<Integer> switches = new HashSet<>();
+    }
+
+    @Override protected void onServiceConnected() {
+        instance = this;
+        AlwaysService.start(this);
+    }
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (getPackageName().contentEquals(String.valueOf(e.getPackageName()))) return;
+        long now = SystemClock.uptimeMillis();
+        lastChange = now;
+        if (e.getEventType() == AccessibilityEvent.TYPE_VIEW_CLICKED) lastClick = now;
+    }
+    @Override public void onInterrupt() {}
+
+    @Override public boolean onUnbind(Intent i) {
+        stopTask("accessibility was turned off");
+        instance = null;
+        return super.onUnbind(i);
+    }
+
+    @Override protected boolean onKeyEvent(KeyEvent e) {
+        if (e.getKeyCode() != KeyEvent.KEYCODE_VOLUME_DOWN || !running() || !loop.working()) return false;
+        if (e.getAction() == KeyEvent.ACTION_DOWN) loop.stopRequest();
+        return true;
+    }
+
+    boolean running() { AgentLoop l = loop; return l != null && l.isAlive(); }
+
+    synchronized boolean startTask(AgentLoop.Options options) {
+        if (running()) return false;
+        reload();
+        loop = new AgentLoop(this, options);
+        loop.start();
+        return true;
+    }
+
+    /** True while a session only waits for a tap on the bubble. */
+    boolean resting() { AgentLoop l = loop; return running() && l.resting; }
+
+    /** Wakes a resting conversation. False when there is none. */
+    boolean wakeBubble() { AgentLoop l = loop; return resting() && l.wakeBubble(); }
+
+    void stopTask(String why) { AgentLoop l = loop; if (l != null) l.cancel(why); }
+
+    Point size() {
+        Rect r = getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
+        return new Point(r.width(), r.height());
+    }
+
+    private boolean money(String pkg) {
+        String name = "";
+        try {
+            name = getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0)).toString();
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) { /* judge by package only */ }
+        return Gate.moneyApp(pkg + " " + name);
+    }
+
+    /** True for apps the agent must never operate. */
+    boolean offLimits(String pkg) { return Gate.blockedPackage(pkg) || never.contains(pkg) || money(pkg); }
+
+    /** Apps the user has said the agent may not open. */
+    private volatile Set<String> never = Set.of();
+
+    void reload() { never = new Memory(this).neverOpen(); }
+
+    /** Installed apps with an icon: package to name, sorted by name. */
+    static Map<String, String> apps(Context c) {
+        Map<String, String> byName = new TreeMap<>(String.CASE_INSENSITIVE_ORDER), out = new LinkedHashMap<>();
+        for (ResolveInfo r : c.getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+            String pkg = r.activityInfo.packageName;
+            if (!pkg.equals(c.getPackageName())) byName.put(r.loadLabel(c.getPackageManager()) + "\u0000" + pkg, pkg);
+        }
+        byName.forEach((k, pkg) -> out.putIfAbsent(pkg, k.substring(0, k.indexOf('\u0000'))));
+        return out;
+    }
+
+    /** Names of the apps the agent may use. Banking apps and apps the user excluded are left out. */
+    String appNames() {
+        Set<String> names = new LinkedHashSet<>();
+        apps(this).forEach((pkg, name) -> { if (!offLimits(pkg)) names.add(name.replaceAll("[,\\s]+", " ").trim()); });
+        return String.join(", ", names);
+    }
+
+    // ---- Seeing ----
+
+    Screen look(Overlay overlay, boolean pictures) throws Exception {
+        Screen s = new Screen();
+        AccessibilityNodeInfo active = getRootInActiveWindow();
+        if (active != null && active.getPackageName() != null) s.pkg = active.getPackageName().toString();
+        for (AccessibilityWindowInfo w : getWindows()) {
+            if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null) continue;
+            String pkg = String.valueOf(root.getPackageName());
+            if (money(pkg)) { s.hasMoneyApp = true; continue; }
+            if (Gate.blockedPackage(pkg) || never.contains(pkg)) { s.hidden = true; continue; }
+            // Keyboard keys and the status bar would only add clutter.
+            if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) { s.text.append("(keyboard is open)\n"); continue; }
+            if (w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM && !w.isActive()) continue;
+            walk(root, s, 0, "", size());
+        }
+        // Screens with a password field are never photographed or uploaded.
+        if (pictures && s.named < 4 && !s.hasPassword && !s.hasMoneyApp && !s.hidden) {
+            overlay.visible(false);
+            try { s.jpeg = screenshot(); } finally { overlay.visible(true); }
+        }
+        return s;
+    }
+
+    /** Lists what a screen reader would announce. "parent" is the name of the surrounding button, so its text is not listed twice. */
+    private void walk(AccessibilityNodeInfo n, Screen s, int depth, String parent, Point z) {
+        if (n == null || depth > 60 || !n.isVisibleToUser()) return;
+        if (n.isPassword()) s.hasPassword = true;
+        boolean control = n.isClickable() || n.isEditable() || n.isCheckable() || n.isLongClickable();
+        boolean own = has(n.getText()) || has(n.getContentDescription());
+        if (s.nodes.size() < 180 && (control || n.isScrollable() || own)) {
+            String name = name(n, control ? 120 : 300);
+            boolean repeated = !control && !n.isScrollable() && parent.contains(name);
+            if (!repeated) {
+                Rect r = new Rect();
+                n.getBoundsInScreen(r);
+                s.text.append('[').append(s.nodes.size()).append("] ").append(kind(n));
+                if (!name.isEmpty()) s.text.append(" \"").append(name).append('"');
+                else if (n.getViewIdResourceName() != null) s.text.append(" #").append(id(n));
+                s.text.append(" @").append(clamp(r.centerX() * 1000 / z.x)).append(',').append(clamp(r.centerY() * 1000 / z.y));
+                if (n.isCheckable()) s.text.append(n.isChecked() ? " on" : " off");
+                if (n.isSelected()) s.text.append(" selected");
+                if (!n.isEnabled()) s.text.append(" disabled");
+                s.text.append('\n');
+                if (n.isCheckable()) s.switches.add(s.nodes.size());
+                s.nodes.add(n);
+                s.labels.add(label(n));
+                if (!name.isEmpty()) s.named++;
+            }
+            if (n.isClickable() && !name.isEmpty()) parent = name;
+        }
+        for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), s, depth + 1, parent, z);
+    }
+
+    private static boolean has(CharSequence c) { return c != null && !c.toString().trim().isEmpty(); }
+
+    private static String kind(AccessibilityNodeInfo n) {
+        return n.isPassword() ? "password field" : n.isEditable() ? "field" : n.isCheckable() ? "switch"
+            : n.isClickable() || n.isLongClickable() ? "button" : n.isScrollable() ? "scroll area" : "text";
+    }
+
+    private static String id(AccessibilityNodeInfo n) {
+        String id = n.getViewIdResourceName();
+        return id.substring(id.indexOf('/') + 1);
+    }
+
+    /** What a screen reader would say for this element. */
+    private static String name(AccessibilityNodeInfo n, int max) {
+        if (n.isScrollable() && !n.isClickable() && !has(n.getText()) && !has(n.getContentDescription())) return "";
+        StringBuilder b = new StringBuilder();
+        collect(n, b, 0);
+        String out = b.toString().replaceAll("[\\s\"]+", " ").trim();
+        return out.length() > max ? out.substring(0, max) + "…" : out;
+    }
+
+    /** Waits until the screen stops changing, for at most two seconds. */
+    void settle() throws InterruptedException {
+        long start = SystemClock.uptimeMillis();
+        boolean fast = Prefs.fast(this);
+        Thread.sleep(fast ? 200 : 350);
+        while (SystemClock.uptimeMillis() - start < (fast ? 1200 : 2000) && SystemClock.uptimeMillis() - lastChange < 300) Thread.sleep(50);
+    }
+
+    private static int clamp(int v) { return Math.max(0, Math.min(999, v)); }
+
+    /** Readable name of a control: its own text, else its id, plus text inside it. Never includes password text. */
+    static String label(AccessibilityNodeInfo n) {
+        StringBuilder b = new StringBuilder();
+        collect(n, b, 0);
+        String id = n.getViewIdResourceName();
+        if (id != null) b.append(" #").append(id.substring(id.indexOf('/') + 1));
+        String out = b.toString().replaceAll("[\\s\"]+", " ").trim();
+        return out.length() > 120 ? out.substring(0, 120) : out;
+    }
+
+    private static void collect(AccessibilityNodeInfo n, StringBuilder b, int depth) {
+        if (n == null || depth > 4 || b.length() > 120) return;
+        if (!n.isPassword()) {
+            if (n.getText() != null) b.append(n.getText()).append(' ');
+            if (n.getContentDescription() != null) b.append(n.getContentDescription()).append(' ');
+        }
+        if (depth == 0 && b.length() > 0) return;
+        for (int i = 0; i < n.getChildCount(); i++) collect(n.getChild(i), b, depth + 1);
+    }
+
+    /** Returns a base64 JPEG, or null when Android refuses (protected screens such as banking apps). */
+    private String screenshot() throws Exception {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            CompletableFuture<Object> f = new CompletableFuture<>();
+            takeScreenshot(Display.DEFAULT_DISPLAY, Runnable::run, new TakeScreenshotCallback() {
+                @Override public void onSuccess(ScreenshotResult r) {
+                    try (HardwareBuffer hb = r.getHardwareBuffer()) {
+                        Bitmap hw = Bitmap.wrapHardwareBuffer(hb, r.getColorSpace());
+                        f.complete(hw.copy(Bitmap.Config.ARGB_8888, false));
+                    } catch (Throwable t) { f.complete(-1); }
+                }
+                @Override public void onFailure(int code) { f.complete(code); }
+            });
+            Object r = f.get(10, TimeUnit.SECONDS);
+            if (r instanceof Bitmap) {
+                Bitmap b = (Bitmap) r;
+                float k = Math.min(1f, 1280f / Math.max(b.getWidth(), b.getHeight()));
+                Bitmap small = Bitmap.createScaledBitmap(b, Math.round(b.getWidth() * k), Math.round(b.getHeight() * k), true);
+                ByteArrayOutputStream o = new ByteArrayOutputStream();
+                small.compress(Bitmap.CompressFormat.JPEG, 75, o);
+                return Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP);
+            }
+            if ((Integer) r != ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) return null;
+            Thread.sleep(1100);
+        }
+        return null;
+    }
+
+    /** What is at a point right now: {package, label}. */
+    String[] at(int x, int y) {
+        for (AccessibilityWindowInfo w : getWindows()) {
+            if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue;
+            Rect r = new Rect();
+            w.getBoundsInScreen(r);
+            AccessibilityNodeInfo root = w.getRoot();
+            if (!r.contains(x, y) || root == null) continue;
+            AccessibilityNodeInfo[] best = new AccessibilityNodeInfo[1];
+            deepest(root, x, y, best, 0);
+            String pkg = root.getPackageName() == null ? null : root.getPackageName().toString();
+            return new String[] {pkg, best[0] == null ? "" : label(best[0])};
+        }
+        return new String[] {null, ""};
+    }
+
+    private void deepest(AccessibilityNodeInfo n, int x, int y, AccessibilityNodeInfo[] best, int depth) {
+        if (n == null || depth > 60 || !n.isVisibleToUser()) return;
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        if (!r.contains(x, y)) return;
+        if (n.isClickable() || n.isEditable()) best[0] = n;
+        for (int i = 0; i < n.getChildCount(); i++) deepest(n.getChild(i), x, y, best, depth + 1);
+    }
+
+    // ---- Acting ----
+
+    private volatile long actedAt;
+
+    /** True during and just after the agent's own gesture, so it is not mistaken for the user's finger. */
+    boolean justActed() { return SystemClock.uptimeMillis() - actedAt < 500; }
+
+    void openChat() { startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+
+    /** Presses a button directly, without a finger. */
+    boolean click(AccessibilityNodeInfo n) {
+        actedAt = SystemClock.uptimeMillis();
+        return n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+    }
+
+    /** Moves a finger along x,y pairs. With "hold" it first rests on the start, which picks things up. */
+    boolean stroke(float[] at, long hold, long ms) throws Exception {
+        Path p = new Path();
+        p.moveTo(at[0], at[1]);
+        for (int i = 2; i < at.length; i += 2) p.lineTo(at[i], at[i + 1]);
+        if (at.length < 4) return send(new GestureDescription.StrokeDescription(p, 0, Math.max(hold, ms)), Math.max(hold, ms));
+        if (hold <= 0) return send(new GestureDescription.StrokeDescription(p, 0, ms), ms);
+        Path rest = new Path();
+        rest.moveTo(at[0], at[1]);
+        GestureDescription.StrokeDescription down = new GestureDescription.StrokeDescription(rest, 0, hold, true);
+        return send(down, hold) && send(down.continueStroke(p, 0, ms, false), ms);
+    }
+
+    private boolean send(GestureDescription.StrokeDescription s, long ms) throws Exception {
+        actedAt = SystemClock.uptimeMillis() + ms;
+        CompletableFuture<Boolean> f = new CompletableFuture<>();
+        boolean sent = dispatchGesture(new GestureDescription.Builder().addStroke(s).build(), new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) { f.complete(true); }
+            @Override public void onCancelled(GestureDescription g) { f.complete(false); }
+        }, null);
+        try { return sent && f.get(ms + 5000, TimeUnit.MILLISECONDS); } finally { actedAt = SystemClock.uptimeMillis(); }
+    }
+
+    boolean gesture(int x1, int y1, int x2, int y2, long ms) throws Exception {
+        return stroke(x1 == x2 && y1 == y2 ? new float[] {x1, y1} : new float[] {x1, y1, x2, y2}, 0, ms);
+    }
+
+    static boolean setText(AccessibilityNodeInfo n, String text) {
+        Bundle b = new Bundle();
+        b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+        n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b);
+    }
+
+    /** Finds the installed app whose name matches best, or null. Off-limits apps are never returned. */
+    ResolveInfo findApp(String name) {
+        Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        ResolveInfo best = null;
+        String want = name.trim().toLowerCase();
+        for (ResolveInfo r : getPackageManager().queryIntentActivities(q, 0)) {
+            String l = r.loadLabel(getPackageManager()).toString().toLowerCase();
+            if (l.equals(want)) { best = r; break; }
+            if (best == null && !want.isEmpty() && l.contains(want)) best = r;
+        }
+        return best == null || offLimits(best.activityInfo.packageName) ? null : best;
+    }
+
+    void launch(ResolveInfo r) {
+        startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setClassName(r.activityInfo.packageName, r.activityInfo.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    String appName(String pkg) {
+        try {
+            return getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0)).toString();
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return pkg;
+        }
+    }
+
+    /** Package now in front, or an empty string. */
+    String front() {
+        AccessibilityNodeInfo r = getRootInActiveWindow();
+        return r == null || r.getPackageName() == null ? "" : r.getPackageName().toString();
+    }
+
+    /** The home screen and basic system surfaces, which need no permission to be shown. */
+    boolean systemSurface(String pkg) {
+        ResolveInfo home = getPackageManager().resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0);
+        return pkg.isEmpty() || pkg.equals("android") || pkg.equals("com.android.systemui") || pkg.equals(getPackageName())
+            || home != null && pkg.equals(home.activityInfo.packageName);
+    }
+}
