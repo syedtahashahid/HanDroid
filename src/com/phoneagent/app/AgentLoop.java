@@ -33,8 +33,12 @@ final class AgentLoop extends Thread {
         "You operate the user's Android phone to complete the task they gave. Each turn you get the on-screen elements as a "
         + "screen reader sees them: [number] kind \"name\" @x,y. A screenshot is attached only when the names are not enough. Call exactly one action per turn, then check the new screen before continuing.\n"
         + "- Open an app only when the task needs it. Answer from the current screen or from what you know when that is enough. "
-        + "For documents, CSVs, DOCX, ZIPs, calculations, scripts or batch file tasks, prefer doc_tool and run_shell inside the native workspace over tapping through apps. "
+        + "Tasks about files, documents, data, text or calculations need no app: do them with doc_tool, run_shell and the file tools. "
         + "Go straight to the right app from the installed list with open_app; never hunt for icons on the home screen.\n"
+        + "- Your workspace is a private folder where relative paths start. Create files with doc_tool write_text, not with echo. The shell is Android's sh with awk, sed, grep, "
+        + "sort, bc, find, unzip and tar. Python, pip, apt and other downloads are not available: never look for them or try to install them. Do the whole job in one command "
+        + "where possible, check its output once, then finish. Phone storage is /sdcard. Put results the user wants to keep in /sdcard/Download.\n"
+        + "- To send or share any file, also one from your workspace, call open_file with share_with at once, then choose the receiver. Never search for it inside the other app.\n"
         + "- When the user states a lasting preference or asks you to remember something, call remember. Follow saved preferences "
         + "unless the request says otherwise.\n"
         + "- Prefer an element number. Use x,y only when the target is not listed. Positions are integers 0-999 across the "
@@ -60,7 +64,7 @@ final class AgentLoop extends Thread {
         + "messages the same way (Roman Urdu, like \"main aa raha hoon\"), with everyday English words left in English. Use Urdu or Hindi letters only when asked.\n"
         + "- If something fails twice, try a different approach or ask the user.\n"
         + "- Call finish when done or impossible, and say honestly what was and was not completed. Set success=true only if the "
-        + "screen shows that the task is done.";
+        + "screen or a tool result shows that the task is done.";
 
     private static final String VOICE =
         "\n\nThe user is talking with you by voice while you work.\n"
@@ -106,7 +110,6 @@ final class AgentLoop extends Thread {
     private boolean pictures;
     private volatile Voice voice;
     private volatile boolean cancelled, halt, widgetActive;
-    private volatile Provider.Job currentJob = Provider.Job.CONTROL;
     /** Waiting for a tap on the bubble, with the microphone off. */
     volatile boolean resting;
     private String done;
@@ -134,7 +137,9 @@ final class AgentLoop extends Thread {
         memory = new Memory(s);
         approved.addAll(memory.alwaysAllowed());
         overlay = new Overlay(s, () -> cancel("Stop button"), this::hear, this::touched);
-        widgetActive = options.voice;
+        // A typed task stays in the chat until it needs another app.
+        widgetActive = options.voice || options.teach();
+        overlay.quiet = !widgetActive;
         api = new ModelApi(o.provider, o.key, this::trouble, ModelTest.order(s, o.provider));
         api.meter = (m, ms, in, out, exact) -> Stats.add(s, m, ms, in, out, exact);
         if (o.fast) api.patience = 2500;
@@ -293,8 +298,9 @@ final class AgentLoop extends Thread {
                 + "\n\nToday is " + new SimpleDateFormat("EEEE d MMMM yyyy", Locale.ENGLISH).format(new Date()) + "."
                 + "\n\nInstalled apps you may use: " + service.appNames() + "."
                 + (memory.notes().isEmpty() ? "" : "\n\nThe user's saved preferences:\n" + memory.notes())
+                + (WorkspacePack.files(service, "").isEmpty() ? "" : "\n\nFiles in your workspace, newest first: " + WorkspacePack.files(service, ""))
                 + (before.isEmpty() ? "" : "\n\nEarlier in this chat, for reference only:\n" + before)));
-            if (o.voice) {
+            if (widgetActive) {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
                 service.settle();
             }
@@ -432,7 +438,7 @@ final class AgentLoop extends Thread {
                 limit += MAX_STEPS;
             }
             check();
-            if (step > 1) service.settle();
+            if (step > 1 && widgetActive) service.settle();
             userSpoke();
             if (halt) return stoppedTurn();
             for (String s; (s = inbox.poll()) != null; ) {
@@ -445,9 +451,10 @@ final class AgentLoop extends Thread {
                 changed = true;
                 prefix += "The user used the phone themselves for a moment and has given control back. Check the screen before going on.\n\n";
             }
-            prefix += checkApp();
+            if (widgetActive) prefix += checkApp();
             if (newInput()) { step--; if (halt) return stoppedTurn(); continue; }
-            AgentService.Screen screen = service.look(overlay, pictures);
+            // While working in the chat, the only screen is this app's own, so it is not read.
+            AgentService.Screen screen = widgetActive ? service.look(overlay, pictures) : new AgentService.Screen();
             // A freshly opened app shows an empty start screen first. Give it time instead of letting the AI give up on it.
             for (int i = 0; opened && i < 5 && screen.named < 4 && !screen.hidden && !screen.hasMoneyApp && !newInput(); i++) {
                 pause(700);
@@ -487,7 +494,7 @@ final class AgentLoop extends Thread {
             boolean acted = false;
             for (int i = 0; i < calls.length(); i++) {
                 JSONObject call = calls.getJSONObject(i), f = call.getJSONObject("function");
-                String result;
+                String result, shown = null;
                 // The to-do list may come along with an action, so keeping it does not cost an extra turn.
                 if (f.getString("name").equals("update_todo")) {
                     try { result = todo(new JSONObject(f.getString("arguments")).getJSONArray("items")); }
@@ -509,6 +516,7 @@ final class AgentLoop extends Thread {
                         int before = trace.length();
                         result = repeated(f.getString("name"), args, screen) ? "Refused: you already did exactly this twice on this same screen and it "
                             + "did not help. Use open_app, a different control, ask the user, or finish." : act(f.getString("name"), args, screen);
+                        shown = shown(f.getString("name"), args, result);
                         if (trace.length() == before) remember(f.getString("name"), args, screen, result);
                     } catch (JSONException | IllegalArgumentException e) {
                         result = "Invalid call: " + e.getMessage();
@@ -518,8 +526,9 @@ final class AgentLoop extends Thread {
                 if (first && done == null) {
                     taken++;
                     listAge++;
-                    if (widgetActive) overlay.step(result);
-                    Chat.step(result);
+                    if (shown == null) shown = result;
+                    if (widgetActive) overlay.step(shown);
+                    Chat.step(shown);
                 }
             }
             // Checked only here, after every call has its result: the AI service rejects a conversation with one missing.
@@ -669,7 +678,7 @@ final class AgentLoop extends Thread {
         if (newInput()) throw new ModelApi.Redirected();
         JSONObject reply;
         try {
-            reply = api.chat(messages, tools(o.teach(), o.voice, o.planFirst), screen.jpeg != null || attached != null, currentJob, out::add);
+            reply = api.chat(messages, tools(o.teach(), o.voice, o.planFirst), screen.jpeg != null || attached != null, Provider.Job.CONTROL, out::add);
         } catch (IOException e) {
             if (screen.jpeg == null && attached == null) throw e;
             // Pictures are only a bonus: go on with the text list.
@@ -679,7 +688,7 @@ final class AgentLoop extends Thread {
             pictures = false;
             screen.jpeg = null;
             dropPictures(null);
-            reply = api.chat(messages, tools(o.teach(), o.voice, o.planFirst), false, currentJob, out::add);
+            reply = api.chat(messages, tools(o.teach(), o.voice, o.planFirst), false, Provider.Job.CONTROL, out::add);
         }
         out.end();
         return reply;
@@ -698,6 +707,8 @@ final class AgentLoop extends Thread {
     }
 
     private JSONObject observation(String prefix, AgentService.Screen s) throws JSONException {
+        if (!widgetActive) return new JSONObject().put("role", "user").put("content", prefix + "You are working in the background. No app is open and no screen is shown. "
+            + "Use files, doc_tool or run_shell, or open_app when the task needs an app.");
         String t = prefix + "Current app: " + s.pkg + "\nElements:\n" + s.text;
         if (s.hasMoneyApp) t += "\nA banking or payment app is open. It is off limits: go home or finish.";
         else if (s.hidden) t += "\nA settings, permission or install screen, or an app the user excluded, is open. It is off limits and was not read. Use hand_over, go home or finish.";
@@ -745,11 +756,66 @@ final class AgentLoop extends Thread {
     private void activateWidget(boolean goHome) throws InterruptedException {
         if (widgetActive) return;
         widgetActive = true;
+        overlay.quiet = false;
         if (goHome) {
             service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
             service.settle();
         }
         overlay.state(Overlay.ACTING);
+    }
+
+    /** Asks once, before anything from the user's own files is sent to the AI. */
+    private boolean mayRead(String what) throws InterruptedException {
+        return approved.contains("files") || mayUse("Read your files?\n\n" + what + " will be sent to " + o.provider.company + ".", "files");
+    }
+
+    private static final String NO_PHONE_FILE = "There is no such file in the workspace, and there is no access to the phone's files yet. Tell the user to switch it on in Handroid under Settings, Background and access.";
+
+    /** A file named by the AI: in the workspace if it exists there, else in the user's storage. Null without access to that. */
+    private java.io.File input(String path) throws java.io.IOException {
+        java.io.File f = WorkspacePack.file(service, path);
+        return f != null && f.exists() ? f : Files.access() ? Files.at(path) : null;
+    }
+
+    private boolean inWorkspace(java.io.File f) { return WorkspacePack.file(service, f.getPath()) != null; }
+
+    private String document(JSONObject a) throws Exception {
+        String op = a.getString("action"), out = a.optString("out_path");
+        boolean create = op.equals("write_text"), writes = create || op.equals("text_replace") || op.equals("csv_filter") && !out.isEmpty();
+        java.io.File src = create ? null : input(a.getString("path"));
+        if (!create && src == null) return NO_PHONE_FILE;
+        if (src != null && !inWorkspace(src) && !mayRead(src.getName())) return refused();
+        java.io.File dst = null;
+        if (writes) {
+            String to = create ? a.getString("path") : out;
+            dst = to.isEmpty() ? src : WorkspacePack.file(service, to);
+            if (dst == null) {
+                if (!Files.access()) return Files.NO_ACCESS;
+                dst = Files.at(to);
+            }
+            boolean replaces = dst.exists() && !inWorkspace(dst);
+            if ((replaces || every) && !confirm((replaces ? "Replace this file?" : "Write this file?") + "\n\n" + dst.getName())) return refused();
+        }
+        check();
+        switch (op) {
+            case "write_text": return DocTools.writeText(dst, a.getString("content"));
+            case "csv_summary": return DocTools.csvSummary(src, a.optInt("max_rows", 5));
+            case "csv_filter": return DocTools.csvFilter(src, a.optString("query"), dst);
+            case "text_replace": return DocTools.textReplace(src, a.optString("find"), a.optString("replace"), dst);
+            case "zip_list": return DocTools.zipList(src);
+            case "docx_text": return DocTools.docxText(src);
+            default: return "Invalid doc_tool action: " + op;
+        }
+    }
+
+    /** What the chat shows for a step: the command rather than a long output. The AI always gets the full result. */
+    private static String shown(String tool, JSONObject a, String result) {
+        String r = result.trim();
+        if (tool.equals("run_shell")) {
+            String c = a.optString("command").trim().split("\n")[0];
+            r = "$ " + (c.length() > 90 ? c.substring(0, 90) + "…" : c) + "\n" + r.replaceFirst("^exit=0\\s*", "");
+        }
+        return r.length() > 300 ? r.substring(0, 300) + "…" : r;
     }
 
     private String act(String name, JSONObject a, AgentService.Screen s) throws Exception {
@@ -759,7 +825,11 @@ final class AgentLoop extends Thread {
         String why = a.optString("reason");
         if (o.teach() && ACTING.contains(name)) return "Refused: show-me mode is on. Use point.";
         if (!planOk && (ACTING.contains(name) || name.equals("open_app"))) return "Refused: show your plan with propose_plan first.";
-        if (ShellGuard.needsWidget(name)) activateWidget(!name.equals("open_app") && !name.equals("open_file"));
+        if (!widgetActive && ShellGuard.needsScreen(name)) {
+            // It has not seen any screen yet, so it cannot know where to tap.
+            activateWidget(true);
+            return "The phone's home screen is now open and will be listed next. Choose the action again from that list.";
+        }
         if (widgetActive) overlay.show(why.isEmpty() ? plain(name) : why);
         else Chat.refresh();
         switch (name) {
@@ -796,6 +866,7 @@ final class AgentLoop extends Thread {
                     return refused();
                 if (every && !confirm("Open " + label + "?")) return refused();
                 check();
+                activateWidget(false);
                 service.launch(found);
                 opened = true;
                 for (int i = 0; i < 30 && !service.front().equals(pkg) && !newInput(); i++) pause(100);
@@ -816,16 +887,22 @@ final class AgentLoop extends Thread {
                 try { return point(a, s); } finally { pointing = false; }
             case "propose_plan": return plan(a.getJSONArray("steps"));
             case "schedule_task": return schedule(a);
-            case "find_files": return Files.access() ? Files.find(a.optString("words"), a.optString("kind", "any"), a.optString("folder")) : Files.NO_ACCESS;
+            case "find_files": {
+                String own = a.optString("folder").isEmpty() ? WorkspacePack.files(service, a.optString("words")) : "";
+                own = own.isEmpty() ? "" : "In the workspace: " + own + "\n";
+                if (!Files.access()) return own.isEmpty() ? Files.NO_ACCESS : own;
+                return own + Files.find(a.optString("words"), a.optString("kind", "any"), a.optString("folder"));
+            }
             case "read_file": {
-                if (!Files.access()) return Files.NO_ACCESS;
-                java.io.File f = Files.at(a.getString("path"));
-                if (!approved.contains("files") && !mayUse("Read your text files?\n\n" + f.getName() + " will be sent to " + o.provider.company + ".", "files")) return refused();
+                java.io.File f = input(a.getString("path"));
+                if (f == null) return NO_PHONE_FILE;
+                if (!inWorkspace(f) && !mayRead(f.getName())) return refused();
                 return Files.read(f);
             }
             case "open_file": {
                 if (!Files.access()) return Files.NO_ACCESS;
-                java.io.File f = Files.at(a.getString("path"));
+                java.io.File f = input(a.getString("path"));
+                if (!f.isFile()) return "There is no such file. Use find_files, or workspace_status for your own files.";
                 String pkg = null;
                 if (!a.optString("share_with").isEmpty()) {
                     ResolveInfo found = service.findApp(a.getString("share_with"));
@@ -836,12 +913,15 @@ final class AgentLoop extends Thread {
                 }
                 if (every && !confirm((pkg == null ? "Open " : "Share ") + f.getName() + "?")) return refused();
                 check();
+                if (inWorkspace(f)) f = Files.publish(f);
+                activateWidget(false);
+                opened = true;
                 return Files.open(service, f, pkg);
             }
             case "change_file": {
                 if (!Files.access()) return Files.NO_ACCESS;
                 String what = a.getString("action");
-                java.io.File f = Files.at(a.getString("path")), to = a.optString("to").isEmpty() ? null : Files.at(a.getString("to"));
+                java.io.File f = a.getString("action").equals("copy") ? input(a.getString("path")) : Files.at(a.getString("path")), to = a.optString("to").isEmpty() ? null : Files.at(a.getString("to"));
                 if (!List.of("copy", "move", "delete", "new_folder").contains(what)) return "Invalid call: unknown action";
                 if (what.equals("delete") && !confirm("Delete this file for good?\n\n" + f.getName())) return refused();
                 if (every && !what.equals("delete") && !confirm("Change this file?\n\n" + what.replace('_', ' ') + ": " + f.getName())) return refused();
@@ -849,34 +929,14 @@ final class AgentLoop extends Thread {
                 return Files.change(service, what, f, to);
             }
             case "workspace_status": return WorkspacePack.status(service);
-            case "doc_tool": {
-                currentJob = Provider.Job.DOCUMENT;
-                String op = a.getString("action");
-                String path = a.getString("path");
-                java.io.File src = path.startsWith("/") ? new java.io.File(path)
-                    : (new java.io.File(WorkspacePack.workDir(service), path).exists() ? new java.io.File(WorkspacePack.workDir(service), path) : Files.at(path));
-                if (!src.getAbsolutePath().startsWith(WorkspacePack.root(service).getAbsolutePath()) && !Files.access()) return Files.NO_ACCESS;
-                String outArg = a.optString("out_path");
-                java.io.File dst = outArg.isEmpty() ? null : (outArg.startsWith("/") ? new java.io.File(outArg) : new java.io.File(WorkspacePack.workDir(service), outArg));
-                if ((op.equals("text_replace") || (op.equals("csv_filter") && dst != null)) && every
-                    && !confirm("Write document changes?\n\n" + op + ": " + (dst != null ? dst.getName() : src.getName()))) return refused();
-                check();
-                switch (op) {
-                    case "csv_summary": return DocTools.csvSummary(src, a.optInt("max_rows", 5));
-                    case "csv_filter": return DocTools.csvFilter(src, a.optString("query"), dst);
-                    case "text_replace": return DocTools.textReplace(src, a.optString("find"), a.optString("replace"), dst);
-                    case "zip_list": return DocTools.zipList(src);
-                    case "docx_text": return DocTools.docxText(src);
-                    default: return "Invalid doc_tool action: " + op;
-                }
-            }
+            case "doc_tool": return document(a);
             case "run_shell": {
-                currentJob = Provider.Job.CODE;
                 String cmd = a.getString("command");
                 String block = ShellGuard.blocked(cmd);
                 if (block != null) return block;
                 String risk = ShellGuard.risk(cmd);
                 if ((risk != null || every) && !confirm((risk != null ? risk : "Run this command?") + "\n\n" + cmd)) return refused();
+                if (risk == null && ShellGuard.outside(cmd) && !mayRead("The files this command reads")) return refused();
                 check();
                 return WorkspacePack.run(service, cmd, a.optInt("timeout_seconds", ShellGuard.DEFAULT_TIMEOUT_S)).summary();
             }
@@ -1233,22 +1293,23 @@ final class AgentLoop extends Thread {
         t.add(tool("find_files", "Find files and media on the phone, newest first. Faster than a gallery or file app.", new JSONObject()
             .put("words", p("string", "Parts of the name or folder, or empty for the newest")).put("kind", p("string", "Kind").put("enum", new JSONArray(List.of("any", "photo", "video", "audio", "document", "archive", "folder"))))
             .put("folder", p("string", "Optional, like Download or DCIM/Camera"))));
-        t.add(tool("read_file", "Read a plain text file", new JSONObject().put("path", p("string", "From find_files")), "path"));
-        t.add(tool("open_file", "Open a file, or share it with an app such as WhatsApp, where you then choose the receiver", new JSONObject().put("path", p("string", "From find_files"))
+        t.add(tool("read_file", "Read a plain text file", new JSONObject().put("path", p("string", "From find_files, or a workspace file")), "path"));
+        t.add(tool("open_file", "Open a file, or share it with an app such as WhatsApp, where you then choose the receiver", new JSONObject().put("path", p("string", "From find_files, or a workspace file"))
             .put("share_with", p("string", "App name, only to share")), "path"));
         t.add(tool("change_file", "Copy, move or rename, delete a file, or make a folder", new JSONObject().put("action", p("string", "What").put("enum", new JSONArray(List.of("copy", "move", "delete", "new_folder"))))
             .put("path", p("string", "File or new folder")).put("to", p("string", "New folder or path, for copy and move"))
             .put("reason", p("string", "Short reason")), "action", "path"));
-        t.add(tool("workspace_status", "Check whether BusyBox and Python 3 are installed in the native workspace", new JSONObject()));
-        t.add(tool("doc_tool", "Inspect or transform CSV, text, ZIP, or DOCX files quickly without shell quoting issues", new JSONObject()
-            .put("action", p("string", "Operation").put("enum", new JSONArray(List.of("csv_summary", "csv_filter", "text_replace", "zip_list", "docx_text"))))
+        t.add(tool("workspace_status", "List the files in your workspace and what the shell can do. Rarely needed.", new JSONObject()));
+        t.add(tool("doc_tool", "Create a text or CSV file, or inspect and change CSV, text, ZIP and DOCX files. Safer than the shell for text with quotes.", new JSONObject()
+            .put("action", p("string", "Operation").put("enum", new JSONArray(List.of("write_text", "csv_summary", "csv_filter", "text_replace", "zip_list", "docx_text"))))
             .put("path", p("string", "File path (relative to workspace or from find_files)"))
+            .put("content", p("string", "The whole text for write_text"))
             .put("query", p("string", "Filter text for csv_filter"))
             .put("find", p("string", "Text to find for text_replace"))
             .put("replace", p("string", "Replacement text for text_replace"))
             .put("out_path", p("string", "Optional output file path"))
             .put("max_rows", p("integer", "Max sample rows for csv_summary")), "action", "path"));
-        t.add(tool("run_shell", "Run a shell or Python command in the app's private Termux-like workspace. Use for documents, CSVs, scripts, and file processing.", new JSONObject()
+        t.add(tool("run_shell", "Run a shell command in your workspace, without opening any app. Several steps can go in one command. No Python.", new JSONObject()
             .put("command", p("string", "Shell command to run in the workspace"))
             .put("timeout_seconds", p("integer", "Optional timeout 1-120 seconds")), "command"));
         t.add(tool("ask_user", "Ask the user a question", new JSONObject().put("question", p("string", "Question")), "question"));

@@ -27,8 +27,21 @@ public class ShellGuardTest {
         ok("qwen/qwen4-35b-a3b".equals(Provider.NVIDIA.modelFor(Provider.Job.DOCUMENT)), "NVIDIA doc model");
         ok("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning".equals(Provider.NVIDIA.modelFor(Provider.Job.AUDIO)), "NVIDIA audio model");
         ok(Provider.GEMINI.modelFor(Provider.Job.CODE) == null, "Gemini returns null for job routing");
-        ok(ShellGuard.needsWidget("tap") && ShellGuard.needsWidget("open_app") && ShellGuard.needsWidget("swipe"), "app tools trigger widget");
-        ok(!ShellGuard.needsWidget("run_shell") && !ShellGuard.needsWidget("workspace_status") && !ShellGuard.needsWidget("read_file"), "workspace/chat tools stay in chat");
+        ok(ShellGuard.needsScreen("tap") && ShellGuard.needsScreen("swipe") && ShellGuard.needsScreen("press"), "screen tools need the panel");
+        ok(!ShellGuard.needsScreen("run_shell") && !ShellGuard.needsScreen("doc_tool") && !ShellGuard.needsScreen("find_files"), "file and shell tools stay in the chat");
+        for (String c : new String[] {"wc -l a.csv", "awk -F, 'NR>1 {s+=$3} END {print s/NR}' a.csv", "sort -t, -k2 a.csv | head -5 > top.csv",
+            "for i in $(seq 1 5); do echo \"row,$i\" >> b.csv; done", "cat > note.txt <<'EOF'\nIt's a list: rm, curl; $(x)\nEOF\ncat note.txt", "echo '2+3*4' | bc",
+            "x=5; echo $((x*2))", "grep -c done a.txt 2>/dev/null || true", "ls -la /sdcard/Download 2>&1 | head", "sed 's/a/b/g' a.txt > c.txt",
+            "if [ -f a.csv ]; then cat a.csv; fi", "# don't stop\nls"}) ok(ShellGuard.risk(c) == null, "runs without asking: " + c.split("\n")[0]);
+        for (String c : new String[] {"python3 -c \"import os; os.remove('/sdcard/a.jpg')\"", "find /sdcard/DCIM -type f -delete", "find . -exec rm {} +", "busybox wget http://x",
+            "cd shared\nrm -r DCIM", "sh -c 'rm -r DCIM'", "cp a.txt /sdcard/Download/b.txt", "echo x > /sdcard/a.txt", "echo x >storage/Download/a.txt", "cat a | xargs rm",
+            "echo $(rm a)", "echo \"$(rm a)\"", "echo `rm a`", "echo '<<E'\nrm a\nE", "# '\nrm a\n# '", "echo $'\\'' ; rm a #'", "cat <<E\n$(rm a)\nE",
+            "awk 'BEGIN{system(\"rm a\")}'", "awk 'BEGIN{print \"x\" | \"sh\"}'", "awk '{print > \"/sdcard/a\"}' b", "awk -f evil.awk", "p='x'; awk \"$p\" a",
+            "sed -i 's/a/b/' /sdcard/a.txt", "cp a \"$SDCARD/b\"", "cd /sdcard; echo x > a", "cp ../../x .", "\\rm a", "\"r\"m a", "ls(){ rm a; }; ls", "PATH=. ls", "(rm a)",
+            "true & rm a", "echo 'open", "cat a >& /sdcard/b", "eval ls", "curl http://x", "if true; then rm a; fi", "echo \\\nx; rm b", "echo x > /dev/null/../../sdcard/a"})
+            ok(ShellGuard.risk(c) != null, "asks first: " + c.replace("\n", " / "));
+        ok(ShellGuard.outside("cat /sdcard/a.txt") && ShellGuard.outside("cat \"$DOWNLOADS/a\"") && !ShellGuard.outside("cat a.txt 2>/dev/null"), "knows when a command reads the user's files");
+        ok(ShellGuard.blocked("cat /data/data/com.phoneagent.app/shared_prefs/x.xml") != null, "private app folders are refused");
         System.exit(failed == 0 ? 0 : 1);
     }
 }

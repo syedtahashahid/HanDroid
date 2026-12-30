@@ -37,6 +37,8 @@ public class DocToolsTest {
         ok(DocTools.zipList(docx).contains("word/document.xml"), "zipList lists entries");
         String docText = DocTools.docxText(docx);
         ok(docText.contains("Hello & Welcome") && docText.contains("Second line"), "docxText extracts paragraphs");
+        File made = new File(dir, "sub/new.csv");
+        ok(DocTools.writeText(made, "a,b\n1,\"it's\"\n").contains("2 lines") && Files.readString(made.toPath()).endsWith("\"it's\"\n"), "writeText keeps quotes and makes folders");
         System.exit(failed == 0 ? 0 : 1);
     }
 }

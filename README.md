@@ -1,6 +1,6 @@
 # Handroid
 
-**Version 0.6.2** (31 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
+**Version 2.0.1** (31 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
 
 An Android app that you talk to while it does tasks on your phone. You can also type a request, such as "open Clock and show my alarms". An AI model reads the screen and chooses each step; the app taps, types and swipes.
 
@@ -386,6 +386,7 @@ These passed the automatic checks where possible but have not been tried on a ph
 
 | Version | Changes |
 |---|---|
+| 2.0.1 | Typed tasks stay in the chat, without the panel, until an app is needed. Faster file search and sharing from the workspace. Overloaded models are skipped. Stricter shell and document rules |
 | 2.0.0 | Verified NVIDIA multi-model routing (`nemotron-3-ultra`, `inkling-2-small`, `qwen4-35b-a3b`, `nemotron-3-nano-omni`), native Termux-like workspace (`run_shell`, `workspace_status`, `doc_tool` for CSV/ZIP/DOCX/text, shared storage links), **Workspace & Python** settings page, and chat-first mode (transitions to floating widget only when app/screen control starts) |
 | 0.6.2 | Setup explains auto launch, and the app says when Android has stopped its accessibility service |
 | 0.6.1 | Optional "Hey Handroid", this documentation |

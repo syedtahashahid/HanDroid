@@ -49,6 +49,8 @@ final class Overlay {
     private final List<String> done = new ArrayList<>();
     private volatile LinearLayout typing;
     private boolean closed;
+    /** No panel while the work happens in the chat. Questions to the user still appear. */
+    volatile boolean quiet;
     private final Consumer<String> onTyped;
     private Runnable resume;
     volatile int kind = NONE;
@@ -91,7 +93,7 @@ final class Overlay {
     /** Shows what is happening now. Tap the panel for the list of steps, drag it to move it. */
     void show(String s) {
         main.post(() -> {
-            if (closed || resume != null) return;
+            if (closed || quiet || resume != null) return;
             if (bar == null) build();
             status.setText(s);
         });

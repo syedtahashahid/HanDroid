@@ -78,7 +78,7 @@ public class PageActivity extends Activity {
             case "schedules": return "Scheduled tasks";
             case "voice": return "My voice";
             case "access": return "Background and access";
-            case "workspace": return "Workspace & Python";
+            case "workspace": return "Workspace";
             case "stats": return "Statistics";
             case "log": return "Technical log";
             default: return "Settings";
@@ -327,7 +327,7 @@ public class PageActivity extends Activity {
         item("Allowed apps", (free == 0 ? "None yet. It asks the first time it uses an app." : free + " allowed.") + " Inside them it asks only before something serious, like sending, paying or deleting.", this::allowed);
         body.addView(ui.heading("Your things"));
         item("Memory", "Preferences and learned tasks", () -> open("memory"));
-        item("Workspace & Python", WorkspacePack.hasPython(this) ? "Python 3 + shell ready" : "Shell & document tools ready", () -> open("workspace"));
+        item("Workspace", "Shell and document tools ready", () -> open("workspace"));
         item("Scheduled tasks", Schedules.all(this).length() == 0 ? "None" : Schedules.all(this).length() + " saved", () -> open("schedules"));
         item("Statistics", "Speed and size of AI replies", () -> open("stats"));
         body.addView(ui.heading("Help"));
@@ -338,7 +338,7 @@ public class PageActivity extends Activity {
     }
 
     private void workspace() {
-        body.addView(ui.text("Native Termux-like workspace for running scripts, editing documents, and processing CSV/ZIP/DOCX files.", 14, ui.soft));
+        body.addView(ui.text("A private folder where Handroid runs shell commands and works on documents, without opening other apps. Files you share from here are copied to Download/Handroid.", 14, ui.soft));
         TextView st = ui.text(WorkspacePack.status(this), 13, ui.text);
         st.setTypeface(Typeface.MONOSPACE);
         body.addView(st, ui.wide(12));
@@ -351,7 +351,7 @@ public class PageActivity extends Activity {
                 main.post(() -> { out.setText(res); st.setText(WorkspacePack.status(this)); });
             }).start();
         }), ui.wide(12));
-        body.addView(ui.button("Import Python/BusyBox from Downloads", false, () -> {
+        if (WorkspacePack.canRunOwn(this)) body.addView(ui.button("Import Python/BusyBox from Downloads", false, () -> {
             java.io.File dl = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
             java.io.File tar = new java.io.File(dl, "handroid-python-arm64.tar.gz");
             if (!tar.exists()) tar = new java.io.File(dl, "handroid-python-arm64.tar.bz2");

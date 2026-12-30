@@ -24,6 +24,13 @@ final class DocTools {
 
     private DocTools() {}
 
+    static String writeText(File f, String text) throws IOException {
+        if (f.isDirectory()) return "That is a folder: " + f.getName();
+        if (f.getParentFile() != null) f.getParentFile().mkdirs();
+        try (FileOutputStream out = new FileOutputStream(f)) { out.write(text.getBytes(StandardCharsets.UTF_8)); }
+        return "Wrote " + f.getName() + ": " + text.split("\n").length + " lines, " + f.length() + " bytes";
+    }
+
     static String csvSummary(File f, int maxRows) throws IOException {
         if (!f.isFile()) return "Not found: " + f.getName();
         List<String> lines = readLines(f, 5000);

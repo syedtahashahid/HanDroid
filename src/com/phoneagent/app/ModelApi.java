@@ -98,6 +98,8 @@ final class ModelApi {
         for (int round = 1; ; round++) {
             stopped();
             List<String> order = orderFor(provider, models, current, picture, pictureModel, job);
+            // A model that has just failed goes last, instead of costing every step a failed request.
+            order.sort(java.util.Comparator.comparing(ModelApi::resting));
             Try t = race(order, messages, tools, onText);
             if (t.message != null) {
                 // Without exact counts, four bytes per token is a fair estimate.
@@ -127,6 +129,12 @@ final class ModelApi {
             throw new IOException(provider.company + " error " + t.code + ": " + brief(t.text));
         }
     }
+
+    /** Models that failed on the server's side, and until when they are avoided. */
+    private static final java.util.Map<String, Long> RESTING = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long REST_MS = 90000;
+
+    static boolean resting(String model) { Long until = RESTING.get(model); return until != null && System.currentTimeMillis() < until; }
 
     /** One request to one model. */
     private static final class Try {
@@ -234,6 +242,7 @@ final class ModelApi {
             }
             // 202 means "still queued", which is as good as unavailable here.
             t.code = code == 202 ? 503 : code;
+            if (t.code == 429 || t.code >= 500) RESTING.put(t.model, System.currentTimeMillis() + REST_MS); else if (t.code == 200) RESTING.remove(t.model);
             if (t.code >= 500) Log.w("PhoneAgent", "server said: " + brief(t.text).replaceAll("\\s+", " "));
             // Codes and timings only: never keys, tasks or screen content.
             Log.w("PhoneAgent", t.model + " HTTP " + code + " in " + (System.currentTimeMillis() - began) + " ms, sent " + body.length / 1024 + " KB");

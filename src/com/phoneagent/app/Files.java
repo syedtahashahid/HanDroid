@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.os.Environment;
 import android.os.SystemClock;
 import android.provider.MediaStore;
+import android.util.Log;
 import android.webkit.MimeTypeMap;
 import java.io.File;
 import java.io.FileInputStream;
@@ -45,7 +46,12 @@ final class Files {
     static String find(String words, String kind, String folder) throws IOException {
         File start = folder.isEmpty() ? root() : at(folder);
         if (!start.isDirectory()) return "There is no folder \"" + folder + "\"";
-        long end = SystemClock.uptimeMillis() + 8000;
+        long began = SystemClock.uptimeMillis();
+        String quick = kind.equals("folder") ? "" : indexed(words, kind, start);
+        // Timing only: never names or words.
+        Log.i("PhoneAgent", "file index " + (quick.isEmpty() ? "had nothing" : "answered") + " after " + (SystemClock.uptimeMillis() - began) + " ms");
+        if (!quick.isEmpty()) return quick;
+        long end = SystemClock.uptimeMillis() + 5000;
         ArrayDeque<File> todo = new ArrayDeque<>();
         todo.add(start);
         List<Object[]> found = new ArrayList<>();
@@ -62,9 +68,54 @@ final class Files {
                 if (FileNames.matches(shown(f), words)) found.add(new Object[] {f, f.lastModified()});
             }
         }
-        if (found.isEmpty()) return "No matching files";
+        if (found.isEmpty()) return "No matching files" + (todo.isEmpty() ? "" : " in the part searched so far. Try fewer words or name a folder") + ".";
+        return list(found, todo.isEmpty());
+    }
+
+    private static String like(String s) { return s.replace("!", "!!").replace("%", "!%").replace("_", "!_"); }
+
+    /** Asks Android's own index, which takes a moment where walking through all folders takes seconds. Empty when it knows nothing. */
+    private static String indexed(String words, String kind, File start) {
+        List<Object[]> found = new ArrayList<>();
+        Context c = AgentService.instance;
+        if (c == null) return "";
+        // The index picks out the names, so only matching rows are read.
+        StringBuilder where = new StringBuilder("_data LIKE ? ESCAPE '!'");
+        List<String> args = new ArrayList<>();
+        args.add(like(start.getPath()) + "/%");
+        for (String w : words.trim().split("\\s+")) if (!w.isEmpty()) { where.append(" AND _data LIKE ? ESCAPE '!'"); args.add("%" + like(w) + "%"); }
+        try (Cursor q = c.getContentResolver().query(MediaStore.Files.getContentUri("external"), new String[] {"_data"}, where.toString(), args.toArray(new String[0]), "date_modified DESC")) {
+            while (q != null && q.moveToNext() && found.size() < 200) {
+                String path = q.getString(0);
+                if (path == null || !path.startsWith(start.getPath() + "/") || path.contains("/.")) continue;
+                File f = new File(path);
+                if (!kind.equals("any") && !FileNames.kind(f.getName()).equals(kind) || !path.startsWith(root().getPath() + "/") || !FileNames.matches(shown(f), words)) continue;
+                if (f.isFile() && FileNames.inside(root(), path) != null) found.add(new Object[] {f, f.lastModified()});
+            }
+        } catch (IOException | RuntimeException e) {
+            Log.w("PhoneAgent", "file index: " + e.getClass().getSimpleName());
+            return "";
+        }
+        return found.isEmpty() ? "" : list(found, found.size() < 200);
+    }
+
+    /** A copy in Download/Handroid, because other apps cannot open files in the workspace. Never replaces a file. */
+    static File publish(File f) throws IOException {
+        File dir = new File(root(), "Download/Handroid");
+        dir.mkdirs();
+        String name = f.getName(), end = FileNames.ending(name), base = end.isEmpty() ? name : name.substring(0, name.length() - end.length() - 1);
+        for (int i = 0; ; i++) {
+            File to = new File(dir, i == 0 ? name : base + " (" + i + ")" + (end.isEmpty() ? "" : "." + end));
+            if (to.isFile() && to.length() == f.length() && java.util.Arrays.equals(java.nio.file.Files.readAllBytes(to.toPath()), java.nio.file.Files.readAllBytes(f.toPath()))) return to;
+            if (to.exists()) continue;
+            java.nio.file.Files.copy(f.toPath(), to.toPath());
+            return to;
+        }
+    }
+
+    private static String list(List<Object[]> found, boolean all) {
         found.sort((a, b) -> Long.compare((Long) b[1], (Long) a[1]));
-        StringBuilder out = new StringBuilder("Found " + found.size() + (todo.isEmpty() ? "" : " so far") + ", newest first:");
+        StringBuilder out = new StringBuilder("Found " + found.size() + (all ? "" : " so far") + ", newest first:");
         SimpleDateFormat day = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT);
         for (int i = 0; i < Math.min(25, found.size()); i++) {
             File f = (File) found.get(i)[0];

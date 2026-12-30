@@ -1,7 +1,6 @@
 package com.phoneagent.app;
 
 import android.content.Context;
-import android.os.Environment;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -10,11 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Termux-like native workspace inside the app's private directory.
- * Pre-seeds helper tools and shared-storage links, runs /system/bin/sh + toybox + awk/sed/grep/curl
- * immediately, and supports an optional arm64 BusyBox/Python runtime in bin/.
- */
+/** A private folder with a shell, for the AI's own files and calculations. */
 final class WorkspacePack {
     private static final String DIR = "workspace";
     private static final String BIN = "bin";
@@ -50,74 +45,54 @@ final class WorkspacePack {
         return p.isFile() && p.canExecute();
     }
 
-    /** Seeds preinstalled helper scripts and media storage links inside the workspace. */
-    static void ensureReady(Context c) {
-        File bin = binDir(c);
-        File work = workDir(c);
-        writeTool(new File(bin, "media-ls"),
-            "#!/system/bin/sh\n"
-            + "for d in /sdcard/Download /sdcard/Documents /sdcard/Pictures /sdcard/DCIM; do\n"
-            + "  if [ -d \"$d\" ]; then echo \"=== $d ===\"; ls -lt \"$d\" 2>/dev/null | head -n 15; fi\n"
-            + "done\n");
-        writeTool(new File(bin, "csv-info"),
-            "#!/system/bin/sh\n"
-            + "[ -f \"$1\" ] || { echo 'Usage: csv-info <file.csv>'; exit 1; }\n"
-            + "echo \"rows=$(wc -l < \"$1\")\"\n"
-            + "head -n 5 \"$1\"\n");
-        writeTool(new File(bin, "doc-append"),
-            "#!/system/bin/sh\n"
-            + "[ $# -ge 2 ] || { echo 'Usage: doc-append <file> <text>'; exit 1; }\n"
-            + "f=\"$1\"; shift; printf '%s\\n' \"$*\" >> \"$f\"\n");
-        writeTool(new File(bin, "docx-text"),
-            "#!/system/bin/sh\n"
-            + "[ -f \"$1\" ] || { echo 'Usage: docx-text <file.docx>'; exit 1; }\n"
-            + "unzip -p \"$1\" word/document.xml | sed 's/<\\/w:p>/\\n/g; s/<[^>]*>//g' | sed '/^$/d'\n");
-        writeTool(new File(bin, "json-pretty"),
-            "#!/system/bin/sh\n"
-            + "[ -f \"$1\" ] || { echo 'Usage: json-pretty <file.json>'; exit 1; }\n"
-            + "if command -v python3 >/dev/null 2>&1; then python3 -m json.tool \"$1\"; else cat \"$1\"; fi\n");
-        if (Files.access()) {
-            File storage = new File(work, "storage");
-            if (!storage.exists()) storage.mkdirs();
-            linkIfMissing(new File(storage, "Download"), Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
-            linkIfMissing(new File(storage, "Documents"), Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS));
-            linkIfMissing(new File(storage, "Pictures"), Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES));
-        }
+    private static Boolean runs;
+
+    /** Android usually forbids apps to start programs from their own folder. Tried once, with a tiny script. */
+    static synchronized boolean canRunOwn(Context c) {
+        if (runs != null) return runs;
+        File f = new File(binDir(c), "probe");
+        try {
+            try (FileOutputStream out = new FileOutputStream(f)) { out.write("#!/system/bin/sh\nexit 0\n".getBytes(StandardCharsets.UTF_8)); }
+            f.setExecutable(true, true);
+            runs = new ProcessBuilder(f.getPath()).start().waitFor() == 0;
+        } catch (java.io.IOException e) { runs = false; }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+        finally { f.delete(); }
+        return runs;
     }
 
-    private static void writeTool(File f, String body) {
+    /** A file in the workspace, or null when the path is not one. "path" is relative. */
+    static File file(Context c, String path) {
         try {
-            if (!f.exists()) {
-                try (FileOutputStream out = new FileOutputStream(f)) {
-                    out.write(body.getBytes(StandardCharsets.UTF_8));
-                }
-            }
-            f.setExecutable(true, false);
-        } catch (Exception ignored) {}
+            File work = workDir(c).getCanonicalFile(), f = (path.startsWith("/") ? new File(path) : new File(work, path)).getCanonicalFile();
+            return f.getPath().startsWith(work.getPath() + "/") ? f : null;
+        } catch (java.io.IOException e) { return null; }
     }
 
-    private static void linkIfMissing(File link, File target) {
-        try {
-            if (target != null && target.exists() && !link.exists()) {
-                android.system.Os.symlink(target.getAbsolutePath(), link.getAbsolutePath());
-            }
-        } catch (Exception ignored) {}
+    /** The user's own results, newest first. */
+    static String files(Context c, String words) {
+        File[] all = workDir(c).listFiles(f -> f.isFile() && FileNames.matches(f.getName(), words));
+        if (all == null || all.length == 0) return "";
+        java.util.Arrays.sort(all, (x, y) -> Long.compare(y.lastModified(), x.lastModified()));
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < Math.min(12, all.length); i++) b.append(i == 0 ? "" : ", ").append(all[i].getName()).append(" (").append(FileNames.size(all[i].length())).append(")");
+        return b.toString();
     }
 
     static String status(Context c) {
-        ensureReady(c);
-        return "shell=ready (/system/bin/sh, toybox, awk, sed, grep, find, tar, unzip, curl, media-ls, csv-info, doc-append, docx-text, json-pretty)"
-            + ", media_access=" + (Files.access() ? "granted (/sdcard, storage/Download, storage/Documents, storage/Pictures)" : "not granted")
-            + ", busybox=" + (hasBusyBox(c) ? "installed" : "not downloaded")
-            + ", python3=" + (hasPython(c) ? "installed" : "not downloaded")
-            + ", cwd=" + workDir(c).getAbsolutePath();
+        String files = files(c, "");
+        boolean own = canRunOwn(c);
+        return "Shell ready: sh, awk, sed, grep, sort, cut, tr, bc, find, tar, unzip, gzip, curl\n"
+            + "Python: " + (own && hasPython(c) ? "ready" : own ? "not installed" : "not available, Android does not let apps run downloaded programs. Use awk or bc") + "\n"
+            + "Phone storage: " + (Files.access() ? "/sdcard" : "not allowed yet") + "\n"
+            + "Workspace files: " + (files.isEmpty() ? "none" : files);
     }
 
     /** Imports a local arm64 tar/tar.gz/tar.bz2 runtime archive into workspace root (extracting bin/ and lib/). */
     static String importRuntime(Context c, File archive) {
         if (archive == null || !archive.isFile()) return "Archive not found: " + (archive == null ? "null" : archive.getAbsolutePath());
-        ensureReady(c);
-        Result r = run(c, "tar -xf \"" + archive.getAbsolutePath().replace("\"", "\\\"") + "\" -C \"" + root(c).getAbsolutePath() + "\" && chmod 755 \"" + binDir(c).getAbsolutePath() + "\"/* 2>/dev/null || true", 60);
+        binDir(c);
+        Result r = exec(c, "tar -xf \"" + archive.getAbsolutePath().replace("\"", "\\\"") + "\" -C \"" + root(c).getAbsolutePath() + "\" && chmod 755 \"" + binDir(c).getAbsolutePath() + "\"/* 2>/dev/null || true", 60);
         return r.code == 0 ? "Imported runtime from " + archive.getName() + ".\n" + status(c) : "Import failed:\n" + r.summary();
     }
 
@@ -153,8 +128,10 @@ final class WorkspacePack {
     /** Executes a guarded shell command inside the private workspace. */
     static Result run(Context c, String cmd, int timeoutSeconds) {
         String block = ShellGuard.blocked(cmd);
-        if (block != null) return new Result(126, "", block, false);
-        ensureReady(c);
+        return block != null ? new Result(126, "", block, false) : exec(c, cmd, timeoutSeconds);
+    }
+
+    private static Result exec(Context c, String cmd, int timeoutSeconds) {
         int limit = ShellGuard.clampTimeout(timeoutSeconds);
         File bin = binDir(c);
         File cwd = workDir(c);
@@ -176,6 +153,7 @@ final class WorkspacePack {
                 env.put("PYTHONPATH", workDir(c).getAbsolutePath());
             }
             Process p = pb.start();
+            p.getOutputStream().close(); // A command that waits for typing ends at once.
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             Thread reader = new Thread(() -> {
                 try (InputStream in = p.getInputStream()) {
