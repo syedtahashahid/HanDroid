@@ -1,6 +1,6 @@
 # Handroid
 
-**Version 0.6.1** (30 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
+**Version 0.6.2** (31 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
 
 An Android app that you talk to while it does tasks on your phone. You can also type a request, such as "open Clock and show my alarms". An AI model reads the screen and chooses each step; the app taps, types and swipes.
 
@@ -122,6 +122,7 @@ These rules reduce risk. They do not guarantee safety, and text on screen could 
 | Problem | What to do |
 |---|---|
 | It stopped working in the background | Check that Handroid is still on under Android's accessibility settings, then **Settings → Background and access** and the phone's own battery settings |
+| Android says the service is malfunctioning, often after swiping Handroid away | Allow **Auto launch** for Handroid (on OnePlus: Settings → Apps → Auto launch), then switch it off and on once under accessibility. Without auto launch, the phone refuses to start the service again. With it, the service comes back within about 15 seconds |
 | Accessibility cannot be switched on | App info → ⋮ → **Allow restricted settings** |
 | It ignores your voice | **My voice → Try it** shows the match. Choose **Relaxed**, or record again in a quiet room |
 | It reacts to other people | Choose **Strict**, and check that **Only listen to me** is on |
@@ -385,6 +386,7 @@ These passed the automatic checks where possible but have not been tried on a ph
 
 | Version | Changes |
 |---|---|
+| 0.6.2 | Setup explains auto launch, and the app says when Android has stopped its accessibility service |
 | 0.6.1 | Optional "Hey Handroid", this documentation |
 | 0.6.0 | Always on, battery and exact-time settings, files and media |
 | 0.5.0 | Renamed from Phone Agent to Handroid, listening to one voice, mixed Urdu and English, drawing, fast button presses |

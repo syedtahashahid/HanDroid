@@ -242,8 +242,10 @@ public class PageActivity extends Activity {
         Provider p = Prefs.provider(this);
         boolean screen = AgentService.instance != null, ear = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
             speech = speechApp(), key = KeyStoreBox.load(this, p) != null;
-        step(1, screen, "See and control the screen", "Turn on Handroid under Accessibility. It reads the screen only while a task runs.", "Open accessibility settings",
-            () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        step(1, screen, "See and control the screen", Starter.stopped(this)
+            ? "It is switched on, but Android stopped it. If it does not come back within 15 seconds, switch Handroid off and on again under Accessibility, then allow auto launch."
+            : "Turn on Handroid under Accessibility. It reads the screen only while a task runs.", "Open accessibility settings",
+            () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         step(2, ear, "Hear you", "The microphone is used only while you talk with it.", "Allow microphone",
             () -> requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 1));
         step(3, speech, "Understand speech", "Needs the free app \"Speech Recognition & Synthesis\" by Google.", "Get it from the Play Store", () -> {
@@ -253,6 +255,12 @@ public class PageActivity extends Activity {
         step(4, Ear.enrolled(this), "Learn your voice", "Optional, but worth it: it then ignores other people and the TV.", "Record my voice", () -> open("voice"));
         step(5, key, "Connect the AI", "Add your " + p.company + " API key. It is stored encrypted on this phone.", "Add key", this::key);
         step(6, missing() == 0, "Stay ready in the background", "Battery, notifications, exact times and files, each with its own switch.", "Show them", () -> open("access"));
+        if (Starter.limitsAutoLaunch()) {
+            LinearLayout c = item("Allow auto launch", null, null);
+            c.addView(ui.text("Important on this phone. Without it, swiping Handroid away in the list of recent apps stops its accessibility service, and Android then calls it malfunctioning. "
+                + "Open the phone's Settings, then Apps, then Auto launch, and switch on Handroid. Handroid cannot check this for you.", 14, ui.soft), ui.wide(4));
+            c.addView(ui.button("Open Settings", false, () -> startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))), ui.wide(10));
+        }
         if (screen && key) body.addView(ui.button(ear && speech ? "Start using Handroid" : "Continue with typing only", ear && speech, this::finish), ui.wide(20));
         body.addView(ui.text(privacy(p), 13, ui.soft), ui.wide(20));
     }

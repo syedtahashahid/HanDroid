@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.widget.Toast;
 
 /** Starts conversations and typed tasks, after checking that everything needed is set up. */
@@ -15,6 +16,17 @@ final class Starter {
     private Starter() {}
 
     static boolean setUp(Context c) { return AgentService.instance != null && KeyStoreBox.load(c, Prefs.provider(c)) != null; }
+
+    /** Switched on in Android's settings, but not connected: the phone closed the app and did not start its service again. */
+    static boolean stopped(Context c) {
+        return AgentService.instance == null && ServiceList.has(Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+            c.getPackageName(), AgentService.class.getName());
+    }
+
+    /** Phones that do not start a closed app's services again until the user allows it. Apps cannot see or change that setting. */
+    static boolean limitsAutoLaunch() {
+        return java.util.Arrays.asList("oneplus", "oppo", "realme", "xiaomi", "vivo").contains(Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT));
+    }
 
     private static boolean ready(Activity a) {
         if (!setUp(a)) {

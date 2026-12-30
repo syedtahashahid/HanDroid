@@ -256,7 +256,8 @@ public class MainActivity extends Activity {
         setup.removeAllViews();
         if (!ok) {
             LinearLayout c = ui.card();
-            c.addView(ui.text(AgentService.instance == null ? "Handroid cannot see the screen yet." : "Add your API key to start.", 15, ui.text));
+            c.addView(ui.text(Starter.stopped(this) ? "Android stopped Handroid's accessibility service. If it does not come back within 15 seconds, finish setup again."
+                : AgentService.instance == null ? "Handroid cannot see the screen yet." : "Add your API key to start.", 15, ui.text));
             c.addView(ui.button("Finish setup", true, () -> page("setup")), ui.wide(10));
             setup.addView(c);
         }
