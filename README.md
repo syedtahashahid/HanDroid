@@ -386,6 +386,7 @@ These passed the automatic checks where possible but have not been tried on a ph
 
 | Version | Changes |
 |---|---|
+| 2.0.0 | Verified NVIDIA multi-model routing (`nemotron-3-ultra`, `inkling-2-small`, `qwen4-35b-a3b`, `nemotron-3-nano-omni`), native Termux-like workspace (`run_shell`, `workspace_status`, `doc_tool` for CSV/ZIP/DOCX/text, shared storage links), **Workspace & Python** settings page, and chat-first mode (transitions to floating widget only when app/screen control starts) |
 | 0.6.2 | Setup explains auto launch, and the app says when Android has stopped its accessibility service |
 | 0.6.1 | Optional "Hey Handroid", this documentation |
 | 0.6.0 | Always on, battery and exact-time settings, files and media |

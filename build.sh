@@ -15,8 +15,10 @@ get() { [ -f "$L/$1" ] || curl -sfL -o "$L/$1" "$U/$2"; echo "$3  $L/$1" | sha25
 get sherpa.jar sherpa-onnx-jvm-2.0.4.jar fcafcfc2f038d3b6837f6169fb1a1ff58fa67d75dc1461b0045a9f40669df899
 get android.tar.bz2 sherpa-onnx-$V-android-static-link-onnxruntime.tar.bz2 f2959b88ede92654116c19da10b0acc25022bbe399c289c257e080be3b15d77b
 [ -f $L/libsherpa-onnx-jni.so ] || python3 -I -c 'import tarfile;t=tarfile.open("libs/android.tar.bz2");open("libs/libsherpa-onnx-jni.so","wb").write(t.extractfile("./jniLibs/arm64-v8a/libsherpa-onnx-jni.so").read())'
-javac -encoding UTF-8 -d build/test $S/Gate.java $S/Provider.java $S/Speech.java $S/Recall.java $S/Times.java $S/VoiceGate.java $S/Bunzip.java $S/Untar.java $S/Strokes.java $S/Keys.java $S/Roman.java $S/FileNames.java $S/ServiceList.java tests/ServiceListTest.java tests/TimesTest.java tests/VoiceGateTest.java tests/UnpackTest.java tests/HandTest.java tests/RomanTest.java tests/FileNamesTest.java tests/GateTest.java tests/SpeechTest.java tests/RecallTest.java
+javac -encoding UTF-8 -d build/test $S/Gate.java $S/Provider.java $S/Speech.java $S/Recall.java $S/Times.java $S/VoiceGate.java $S/Bunzip.java $S/Untar.java $S/Strokes.java $S/Keys.java $S/Roman.java $S/FileNames.java $S/ServiceList.java $S/ShellGuard.java $S/DocTools.java tests/DocToolsTest.java tests/ShellGuardTest.java tests/ServiceListTest.java tests/TimesTest.java tests/VoiceGateTest.java tests/UnpackTest.java tests/HandTest.java tests/RomanTest.java tests/FileNamesTest.java tests/GateTest.java tests/SpeechTest.java tests/RecallTest.java
 java -cp build/test com.phoneagent.app.GateTest
+java -cp build/test com.phoneagent.app.ShellGuardTest
+java -cp build/test com.phoneagent.app.DocToolsTest
 java -cp build/test com.phoneagent.app.SpeechTest
 java -cp build/test com.phoneagent.app.RecallTest
 java -cp build/test com.phoneagent.app.TimesTest

@@ -28,11 +28,12 @@ import org.json.JSONObject;
 final class AgentLoop extends Thread {
     private static final int MAX_STEPS = 40, MOST_STEPS = 200;
     /** Actions that are not available in show-me mode. */
-    private static final Set<String> ACTING = Set.of("tap", "tap_many", "long_press", "type_text", "swipe", "draw", "press", "open_file", "change_file");
+    private static final Set<String> ACTING = Set.of("tap", "tap_many", "long_press", "type_text", "swipe", "draw", "press", "open_file", "change_file", "run_shell", "doc_tool");
     private static final String SYSTEM =
         "You operate the user's Android phone to complete the task they gave. Each turn you get the on-screen elements as a "
         + "screen reader sees them: [number] kind \"name\" @x,y. A screenshot is attached only when the names are not enough. Call exactly one action per turn, then check the new screen before continuing.\n"
         + "- Open an app only when the task needs it. Answer from the current screen or from what you know when that is enough. "
+        + "For documents, CSVs, DOCX, ZIPs, calculations, scripts or batch file tasks, prefer doc_tool and run_shell inside the native workspace over tapping through apps. "
         + "Go straight to the right app from the installed list with open_app; never hunt for icons on the home screen.\n"
         + "- When the user states a lasting preference or asks you to remember something, call remember. Follow saved preferences "
         + "unless the request says otherwise.\n"
@@ -104,7 +105,8 @@ final class AgentLoop extends Thread {
     private final boolean every;
     private boolean pictures;
     private volatile Voice voice;
-    private volatile boolean cancelled, halt;
+    private volatile boolean cancelled, halt, widgetActive;
+    private volatile Provider.Job currentJob = Provider.Job.CONTROL;
     /** Waiting for a tap on the bubble, with the microphone off. */
     volatile boolean resting;
     private String done;
@@ -132,6 +134,7 @@ final class AgentLoop extends Thread {
         memory = new Memory(s);
         approved.addAll(memory.alwaysAllowed());
         overlay = new Overlay(s, () -> cancel("Stop button"), this::hear, this::touched);
+        widgetActive = options.voice;
         api = new ModelApi(o.provider, o.key, this::trouble, ModelTest.order(s, o.provider));
         api.meter = (m, ms, in, out, exact) -> Stats.add(s, m, ms, in, out, exact);
         if (o.fast) api.patience = 2500;
@@ -291,8 +294,10 @@ final class AgentLoop extends Thread {
                 + "\n\nInstalled apps you may use: " + service.appNames() + "."
                 + (memory.notes().isEmpty() ? "" : "\n\nThe user's saved preferences:\n" + memory.notes())
                 + (before.isEmpty() ? "" : "\n\nEarlier in this chat, for reference only:\n" + before)));
-            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
-            service.settle();
+            if (o.voice) {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
+                service.settle();
+            }
             if (!o.voice) { turn(o.task); return; }
             speak(mixed() ? "Ji, boliye." : urdu() ? "جی، بولیں۔" : "I'm listening.");
             long patience = FIRST_MS;
@@ -320,8 +325,8 @@ final class AgentLoop extends Thread {
             if (cancelled || !o.voice) Chat.log("Stopped: " + m); else Chat.note("Stopped: " + m);
         } finally {
             if (voice != null) { voice.close(); TalkService.end(service); }
-            if (o.voice || cancelled || closing == null || taken == 0) overlay.close(); else overlay.finish(closing, closingGood);
-            if (!o.voice && !cancelled && taken == 0) service.openChat();
+            if (!widgetActive || o.voice || cancelled || closing == null || taken == 0) overlay.close(); else overlay.finish(closing, closingGood);
+            if (widgetActive && !o.voice && !cancelled && taken == 0) service.openChat();
             Chat.log("— end —");
             Chat.refresh();
         }
@@ -452,8 +457,10 @@ final class AgentLoop extends Thread {
             JSONObject seen = observation(prefix + reminder(), screen);
             messages.put(seen);
             spokenPart.put(seen, prefix);
-            overlay.state(Overlay.THINKING);
-            overlay.show("Thinking…");
+            if (widgetActive) {
+                overlay.state(Overlay.THINKING);
+                overlay.show("Thinking…");
+            } else Chat.refresh();
             trim();
             sameReply = false;
             Speech.Sentences out = new Speech.Sentences(this::say);
@@ -498,7 +505,7 @@ final class AgentLoop extends Thread {
                         // Always say something when a request starts, even if the AI sent only an action.
                         if (step == 1 && o.voice && words.isEmpty() && !args.optString("reason").isEmpty()) say(args.optString("reason"));
                         Log.w("PhoneAgent", "step " + step + " action " + f.getString("name"));
-                        overlay.state(Overlay.ACTING);
+                        if (widgetActive) overlay.state(Overlay.ACTING);
                         int before = trace.length();
                         result = repeated(f.getString("name"), args, screen) ? "Refused: you already did exactly this twice on this same screen and it "
                             + "did not help. Use open_app, a different control, ask the user, or finish." : act(f.getString("name"), args, screen);
@@ -511,7 +518,7 @@ final class AgentLoop extends Thread {
                 if (first && done == null) {
                     taken++;
                     listAge++;
-                    overlay.step(result);
+                    if (widgetActive) overlay.step(result);
                     Chat.step(result);
                 }
             }
@@ -531,8 +538,10 @@ final class AgentLoop extends Thread {
     private final Map<String, Integer> tried = new HashMap<>();
 
     private boolean repeated(String tool, JSONObject a, AgentService.Screen s) {
-        if (tool.equals("wait") || tool.equals("finish") || tool.equals("ask_user") || tool.equals("propose_plan") || tool.equals("go_quiet")) return false;
-        String what = tool + a.opt("element") + "," + a.opt("x") + "," + a.opt("y") + a.opt("button") + a.opt("name") + a.opt("text") + a.opt("note") + a.opt("y1") + a.opt("y2");
+        if (tool.equals("wait") || tool.equals("finish") || tool.equals("ask_user") || tool.equals("propose_plan") || tool.equals("go_quiet")
+            || tool.equals("workspace_status") || tool.equals("doc_tool") || tool.equals("read_file") || tool.equals("find_files")) return false;
+        String what = tool + a.opt("element") + "," + a.opt("x") + "," + a.opt("y") + a.opt("button") + a.opt("name") + a.opt("text") + a.opt("note")
+            + a.opt("y1") + a.opt("y2") + a.opt("command") + a.opt("path") + a.opt("action");
         return tried.merge(what + "\n" + s.pkg + "\n" + s.text, 1, Integer::sum) > 2;
     }
 
@@ -562,7 +571,9 @@ final class AgentLoop extends Thread {
             case "open_app": return "Opening the app…";
             case "wait": return "Waiting for the screen…";
             case "schedule_task": return "Saving for later…";
-            case "find_files": case "read_file": case "open_file": case "change_file": return "Looking at your files…";
+            case "find_files": case "read_file": case "open_file": case "change_file": case "doc_tool": return "Looking at your files…";
+            case "run_shell": return "Running a command…";
+            case "workspace_status": return "Checking workspace…";
             case "remember": case "forget": return "Updating memory…";
             case "finish": return "Finishing…";
             default: return "Working…";
@@ -624,13 +635,13 @@ final class AgentLoop extends Thread {
                 if (at < 0 || step.getString("label").isEmpty() || at != s.labels.lastIndexOf(step.getString("label"))) { memory.failed(request); break; }
                 args = new JSONObject().put("element", at).put("reason", "").put("risky", false);
             }
-            overlay.state(Overlay.ACTING);
+            if (widgetActive) overlay.state(Overlay.ACTING);
             String result = act(step.getString("tool"), args, s);
             if (!result.startsWith(open ? "Opened" : "Tap: ")) { if (!newInput()) memory.failed(request); break; }
             Log.w("PhoneAgent", "remembered step " + step.getString("tool"));
             trace.put(step);
             taken++;
-            overlay.step(result);
+            if (widgetActive) overlay.step(result);
             Chat.step(result + " (from memory)");
             did.append(did.length() == 0 ? "" : ", ").append(result);
         }
@@ -658,7 +669,7 @@ final class AgentLoop extends Thread {
         if (newInput()) throw new ModelApi.Redirected();
         JSONObject reply;
         try {
-            reply = api.chat(messages, tools(o.teach(), o.voice, o.planFirst), screen.jpeg != null || attached != null, out::add);
+            reply = api.chat(messages, tools(o.teach(), o.voice, o.planFirst), screen.jpeg != null || attached != null, currentJob, out::add);
         } catch (IOException e) {
             if (screen.jpeg == null && attached == null) throw e;
             // Pictures are only a bonus: go on with the text list.
@@ -668,7 +679,7 @@ final class AgentLoop extends Thread {
             pictures = false;
             screen.jpeg = null;
             dropPictures(null);
-            reply = api.chat(messages, tools(o.teach(), o.voice, o.planFirst), false, out::add);
+            reply = api.chat(messages, tools(o.teach(), o.voice, o.planFirst), false, currentJob, out::add);
         }
         out.end();
         return reply;
@@ -730,6 +741,17 @@ final class AgentLoop extends Thread {
     /** The phone's power menu is on screen; it is left to the user. */
     private boolean powerMenu;
 
+    /** Transitions a typed chat into the floating widget only when app or screen control begins. */
+    private void activateWidget(boolean goHome) throws InterruptedException {
+        if (widgetActive) return;
+        widgetActive = true;
+        if (goHome) {
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
+            service.settle();
+        }
+        overlay.state(Overlay.ACTING);
+    }
+
     private String act(String name, JSONObject a, AgentService.Screen s) throws Exception {
         if (powerMenu && List.of("tap", "tap_many", "long_press", "swipe", "draw", "type_text").contains(name))
             return "Refused: the power menu is open and only the user may operate it. Call finish, or press back to close it.";
@@ -737,7 +759,9 @@ final class AgentLoop extends Thread {
         String why = a.optString("reason");
         if (o.teach() && ACTING.contains(name)) return "Refused: show-me mode is on. Use point.";
         if (!planOk && (ACTING.contains(name) || name.equals("open_app"))) return "Refused: show your plan with propose_plan first.";
-        overlay.show(why.isEmpty() ? plain(name) : why);
+        if (ShellGuard.needsWidget(name)) activateWidget(!name.equals("open_app") && !name.equals("open_file"));
+        if (widgetActive) overlay.show(why.isEmpty() ? plain(name) : why);
+        else Chat.refresh();
         switch (name) {
             case "tap": return tap(a, s, 60, "Tap");
             case "long_press": return tap(a, s, a.has("seconds") ? Math.round(1000 * Math.max(0.6, Math.min(30, a.getDouble("seconds")))) : 700, "Long-press");
@@ -823,6 +847,38 @@ final class AgentLoop extends Thread {
                 if (every && !what.equals("delete") && !confirm("Change this file?\n\n" + what.replace('_', ' ') + ": " + f.getName())) return refused();
                 check();
                 return Files.change(service, what, f, to);
+            }
+            case "workspace_status": return WorkspacePack.status(service);
+            case "doc_tool": {
+                currentJob = Provider.Job.DOCUMENT;
+                String op = a.getString("action");
+                String path = a.getString("path");
+                java.io.File src = path.startsWith("/") ? new java.io.File(path)
+                    : (new java.io.File(WorkspacePack.workDir(service), path).exists() ? new java.io.File(WorkspacePack.workDir(service), path) : Files.at(path));
+                if (!src.getAbsolutePath().startsWith(WorkspacePack.root(service).getAbsolutePath()) && !Files.access()) return Files.NO_ACCESS;
+                String outArg = a.optString("out_path");
+                java.io.File dst = outArg.isEmpty() ? null : (outArg.startsWith("/") ? new java.io.File(outArg) : new java.io.File(WorkspacePack.workDir(service), outArg));
+                if ((op.equals("text_replace") || (op.equals("csv_filter") && dst != null)) && every
+                    && !confirm("Write document changes?\n\n" + op + ": " + (dst != null ? dst.getName() : src.getName()))) return refused();
+                check();
+                switch (op) {
+                    case "csv_summary": return DocTools.csvSummary(src, a.optInt("max_rows", 5));
+                    case "csv_filter": return DocTools.csvFilter(src, a.optString("query"), dst);
+                    case "text_replace": return DocTools.textReplace(src, a.optString("find"), a.optString("replace"), dst);
+                    case "zip_list": return DocTools.zipList(src);
+                    case "docx_text": return DocTools.docxText(src);
+                    default: return "Invalid doc_tool action: " + op;
+                }
+            }
+            case "run_shell": {
+                currentJob = Provider.Job.CODE;
+                String cmd = a.getString("command");
+                String block = ShellGuard.blocked(cmd);
+                if (block != null) return block;
+                String risk = ShellGuard.risk(cmd);
+                if ((risk != null || every) && !confirm((risk != null ? risk : "Run this command?") + "\n\n" + cmd)) return refused();
+                check();
+                return WorkspacePack.run(service, cmd, a.optInt("timeout_seconds", ShellGuard.DEFAULT_TIMEOUT_S)).summary();
             }
             case "hand_over": {
                 say(a.getString("instruction"));
@@ -1183,6 +1239,18 @@ final class AgentLoop extends Thread {
         t.add(tool("change_file", "Copy, move or rename, delete a file, or make a folder", new JSONObject().put("action", p("string", "What").put("enum", new JSONArray(List.of("copy", "move", "delete", "new_folder"))))
             .put("path", p("string", "File or new folder")).put("to", p("string", "New folder or path, for copy and move"))
             .put("reason", p("string", "Short reason")), "action", "path"));
+        t.add(tool("workspace_status", "Check whether BusyBox and Python 3 are installed in the native workspace", new JSONObject()));
+        t.add(tool("doc_tool", "Inspect or transform CSV, text, ZIP, or DOCX files quickly without shell quoting issues", new JSONObject()
+            .put("action", p("string", "Operation").put("enum", new JSONArray(List.of("csv_summary", "csv_filter", "text_replace", "zip_list", "docx_text"))))
+            .put("path", p("string", "File path (relative to workspace or from find_files)"))
+            .put("query", p("string", "Filter text for csv_filter"))
+            .put("find", p("string", "Text to find for text_replace"))
+            .put("replace", p("string", "Replacement text for text_replace"))
+            .put("out_path", p("string", "Optional output file path"))
+            .put("max_rows", p("integer", "Max sample rows for csv_summary")), "action", "path"));
+        t.add(tool("run_shell", "Run a shell or Python command in the app's private Termux-like workspace. Use for documents, CSVs, scripts, and file processing.", new JSONObject()
+            .put("command", p("string", "Shell command to run in the workspace"))
+            .put("timeout_seconds", p("integer", "Optional timeout 1-120 seconds")), "command"));
         t.add(tool("ask_user", "Ask the user a question", new JSONObject().put("question", p("string", "Question")), "question"));
         t.add(tool("hand_over", "Let the user do a step themselves", new JSONObject().put("instruction", p("string", "What to do")), "instruction"));
         t.add(tool("remember", "Save a lasting preference or fact the user told you, for future sessions. Never save passwords, codes or things read on a screen.",

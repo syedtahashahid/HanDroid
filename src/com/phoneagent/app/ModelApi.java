@@ -69,15 +69,35 @@ final class ModelApi {
         for (long end = System.currentTimeMillis() + ms; System.currentTimeMillis() < end; Thread.sleep(100)) stopped();
     }
 
-    JSONObject chat(JSONArray messages, JSONArray tools) throws Exception { return chat(messages, tools, false, null); }
+    JSONObject chat(JSONArray messages, JSONArray tools) throws Exception { return chat(messages, tools, false, null, null); }
+
+    JSONObject chat(JSONArray messages, JSONArray tools, boolean picture, Consumer<String> onText) throws Exception {
+        return chat(messages, tools, picture, null, onText);
+    }
+
+    /** Orders models for a turn, placing the job-preferred model first when applicable. */
+    static List<String> orderFor(Provider provider, String[] models, int current, boolean picture, String pictureModel, Provider.Job job) {
+        List<String> order = new ArrayList<>();
+        if (picture && pictureModel != null) {
+            order.add(pictureModel);
+            return order;
+        }
+        String preferred = (provider != null && !picture) ? provider.modelFor(job) : null;
+        if (preferred != null) order.add(preferred);
+        for (int i = 0; i < models.length; i++) {
+            String m = models[(current + i) % models.length];
+            if (picture && provider == Provider.NVIDIA && "nvidia/nemotron-3-ultra-550b-a55b".equals(m)) continue;
+            if (!order.contains(m)) order.add(m);
+        }
+        if (order.isEmpty() && models.length > 0) order.add(models[0]);
+        return order;
+    }
 
     /** Returns the assistant message exactly as sent, so reasoning_content and thought signatures are passed back. */
-    JSONObject chat(JSONArray messages, JSONArray tools, boolean picture, Consumer<String> onText) throws Exception {
+    JSONObject chat(JSONArray messages, JSONArray tools, boolean picture, Provider.Job job, Consumer<String> onText) throws Exception {
         for (int round = 1; ; round++) {
             stopped();
-            List<String> order = new ArrayList<>();
-            if (picture && pictureModel != null) order.add(pictureModel);
-            else for (int i = 0; i < models.length; i++) order.add(models[(current + i) % models.length]);
+            List<String> order = orderFor(provider, models, current, picture, pictureModel, job);
             Try t = race(order, messages, tools, onText);
             if (t.message != null) {
                 // Without exact counts, four bytes per token is a fair estimate.

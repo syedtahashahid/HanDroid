@@ -78,6 +78,7 @@ public class PageActivity extends Activity {
             case "schedules": return "Scheduled tasks";
             case "voice": return "My voice";
             case "access": return "Background and access";
+            case "workspace": return "Workspace & Python";
             case "stats": return "Statistics";
             case "log": return "Technical log";
             default: return "Settings";
@@ -103,6 +104,7 @@ public class PageActivity extends Activity {
                 case "schedules": schedules(); break;
                 case "voice": voice(); break;
                 case "access": access(); break;
+                case "workspace": workspace(); break;
                 case "stats": stats(); break;
                 case "log":
                     TextView t = ui.text(Chat.logText(), 12, ui.soft);
@@ -325,6 +327,7 @@ public class PageActivity extends Activity {
         item("Allowed apps", (free == 0 ? "None yet. It asks the first time it uses an app." : free + " allowed.") + " Inside them it asks only before something serious, like sending, paying or deleting.", this::allowed);
         body.addView(ui.heading("Your things"));
         item("Memory", "Preferences and learned tasks", () -> open("memory"));
+        item("Workspace & Python", WorkspacePack.hasPython(this) ? "Python 3 + shell ready" : "Shell & document tools ready", () -> open("workspace"));
         item("Scheduled tasks", Schedules.all(this).length() == 0 ? "None" : Schedules.all(this).length() + " saved", () -> open("schedules"));
         item("Statistics", "Speed and size of AI replies", () -> open("stats"));
         body.addView(ui.heading("Help"));
@@ -332,6 +335,38 @@ public class PageActivity extends Activity {
         item("Setup", Starter.setUp(this) ? "Everything needed is on" : "Something is missing", () -> open("setup"));
         item("Technical log", "Since the app was last started. Never includes your key.", () -> open("log"));
         body.addView(ui.text(privacy(p), 13, ui.soft), ui.wide(20));
+    }
+
+    private void workspace() {
+        body.addView(ui.text("Native Termux-like workspace for running scripts, editing documents, and processing CSV/ZIP/DOCX files.", 14, ui.soft));
+        TextView st = ui.text(WorkspacePack.status(this), 13, ui.text);
+        st.setTypeface(Typeface.MONOSPACE);
+        body.addView(st, ui.wide(12));
+        TextView out = ui.text("", 12, ui.soft);
+        out.setTypeface(Typeface.MONOSPACE);
+        body.addView(ui.button("Run workspace self-test", true, () -> {
+            out.setText("Running…");
+            new Thread(() -> {
+                String res = WorkspacePack.selfTest(this);
+                main.post(() -> { out.setText(res); st.setText(WorkspacePack.status(this)); });
+            }).start();
+        }), ui.wide(12));
+        body.addView(ui.button("Import Python/BusyBox from Downloads", false, () -> {
+            java.io.File dl = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
+            java.io.File tar = new java.io.File(dl, "handroid-python-arm64.tar.gz");
+            if (!tar.exists()) tar = new java.io.File(dl, "handroid-python-arm64.tar.bz2");
+            final java.io.File src = tar;
+            out.setText("Importing " + src.getName() + "…");
+            new Thread(() -> {
+                String res = WorkspacePack.importRuntime(this, src);
+                main.post(() -> { out.setText(res); st.setText(WorkspacePack.status(this)); });
+            }).start();
+        }), ui.wide(8));
+        body.addView(ui.button("Clear workspace files", false, () ->
+            new AlertDialog.Builder(this).setTitle("Clear workspace?").setMessage("Deletes temporary files in workspace/work (keeps storage links and installed tools).")
+                .setPositiveButton("Clear", (d, w) -> { int n = WorkspacePack.clearWork(this); toast("Removed " + n + " item(s)"); })
+                .setNegativeButton("Cancel", null).show()), ui.wide(8));
+        body.addView(out, ui.wide(12));
     }
 
     private void test(boolean picture) {
