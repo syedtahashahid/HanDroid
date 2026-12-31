@@ -1,6 +1,6 @@
 # Handroid
 
-**Version 2.2.0** (31 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
+**Version 2.3.0** (31 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
 
 An Android app that you talk to while it does tasks on your phone. You can also type a request, such as "open Clock and show my alarms". An AI model reads the screen and chooses each step; the app taps, types and swipes.
 
@@ -324,6 +324,10 @@ All in `src/com/phoneagent/app/`.
 | **Screens and data** | |
 | `MainActivity.java`, `PageActivity.java` | Chat, and all pages behind it |
 | `PyBox.java`, `PyService.java`, `python/` | The Python sandbox: sending a script and its files, the isolated process, the in-memory folder and the packing script |
+| `python/handdocs.py` | Document templates, reading documents, and the check of new files |
+| `Ocr.java` | Text in photos and scans, on the phone |
+| `Web.java`, `WebText.java` | Web search (DuckDuckGo's HTML page) and reading pages. Only search results and links from the user are opened, never local addresses |
+| `Stuck.java` | Stops a task that keeps failing and asks the user |
 | `Overlay.java`, `Ui.java` | Floating panel and drawings; colours and shared parts |
 | `Chat.java`, `Chats.java` | The open chat and saved chats |
 | `Prefs.java`, `Stats.java` | Settings and statistics |
@@ -388,6 +392,7 @@ These passed the automatic checks where possible but have not been tried on a ph
 
 | Version | Changes |
 |---|---|
+| 2.3.0 | Every document is opened again and checked before a task counts as done. Handroid asks after repeated failures. Templates for invoices, quotations, letters, CVs and reports. Reads PDF, Office files, photos and scans (English and Urdu, on the phone). Web search without a browser |
 | 2.2.0 | Python 3.13 inside the app, with numpy, pandas, matplotlib, openpyxl, python-docx, python-pptx, pypdf, fpdf2 and Pillow (`run_python`). Scripts run in Android's isolated process: no internet, and only the files of the task. Talking stays in the chat until another app is needed |
 | 2.1.0 | Sequences: a task that worked is saved with blanks, such as "Send {file} to {choice} in whatsapp", and runs again with other values and far fewer AI calls |
 | 2.0.1 | Typed tasks stay in the chat, without the panel, until an app is needed. Faster file search and sharing from the workspace. Overloaded models are skipped. Stricter shell and document rules |
@@ -416,6 +421,8 @@ The Python sandbox uses:
 - [Python](https://www.python.org) (PSF License) and Android builds of its libraries by [Chaquopy](https://chaquo.com/chaquopy/) (MIT)
 - numpy, pandas, matplotlib, Pillow, lxml, openpyxl, python-docx, python-pptx, XlsxWriter, pypdf, fonttools and others under their own permissive licenses
 - [fpdf2](https://github.com/py-pdf/fpdf2) and [python-bidi](https://github.com/MeirKriheli/python-bidi), LGPL, included unchanged
+
+Text recognition uses [Tesseract4Android](https://github.com/adaptech-cz/Tesseract4Android) and [Tesseract](https://github.com/tesseract-ocr/tesseract) with its language files, Apache-2.0.
 
 ## License
 

@@ -275,6 +275,7 @@ public class PageActivity extends Activity {
     private static String privacy(Provider p) {
         return "While a task runs, the names of your apps, your saved preferences, recent messages of the open chat, text on the screen, names of files you ask about, and pictures if switched on, are sent to "
             + p.company + "." + (p == Provider.GEMINI ? " On the free tier, Google may use them to improve its products." : "")
+            + " So is the text of files you ask it to read. Web searches go to DuckDuckGo."
             + " When you talk, the phone's speech service may send your voice to its provider. With \"My voice\", speech is read on the phone instead."
             + " With \"Hey Handroid\" on, the phone itself listens for the name while the screen is on. That sound is not stored or sent."
             + " Close anything private first.";

@@ -76,6 +76,21 @@ final class WorkspacePack {
             long began = android.os.SystemClock.uptimeMillis();
             PyBox.Result r = PyBox.run(c, TEST, new java.util.HashMap<>(), 120, () -> {});
             for (String f : r.files) if (f.startsWith("selftest")) new File(workDir(c), f).delete();
+            String seen;
+            File pic = new File(c.getCacheDir(), "selftest-ocr.png");
+            try {
+                android.graphics.Bitmap m = android.graphics.Bitmap.createBitmap(900, 200, android.graphics.Bitmap.Config.ARGB_8888);
+                android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                p.setTextSize(64);
+                m.eraseColor(android.graphics.Color.WHITE);
+                new android.graphics.Canvas(m).drawText("Invoice total 4520", 60, 120, p);
+                try (FileOutputStream o = new FileOutputStream(pic)) { m.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o); }
+                long t = android.os.SystemClock.uptimeMillis();
+                seen = (Ocr.read(c, pic, "both", 1, () -> {}).contains("4520") ? "ok" : "FAIL") + " (" + (android.os.SystemClock.uptimeMillis() - t) + " ms)";
+            } catch (java.io.IOException | RuntimeException | UnsatisfiedLinkError e) { seen = "FAIL " + e; }
+            finally { pic.delete(); }
+            Web web = new Web();
+            shell += "\nText recognition " + seen + "\nWeb search " + (web.search("Android").startsWith("Results") ? "ok" : "FAIL");
             return shell + "\nPython exit=" + r.status + " after " + (android.os.SystemClock.uptimeMillis() - began) + " ms\n" + r.output + r.problem + "\nFiles: " + r.files;
         } catch (java.io.IOException | InterruptedException e) { return shell + "\nPython: " + e; }
     }
@@ -105,6 +120,7 @@ final class WorkspacePack {
         "def pdf():",
         "    import fpdf, pypdf",
         "    p = fpdf.FPDF(); p.add_page(); p.set_font('Helvetica', size=16); p.cell(text='Hello'); p.output('selftest.pdf')",
+        "    import handdocs; assert handdocs.invoice('selftest-invoice.pdf', 'A', 'B', [('x', 2, 5)], tax_percent=10) == '11.00'; assert '11.00' in handdocs.describe('selftest-invoice.pdf')",
         "    assert 'Hello' in pypdf.PdfReader('selftest.pdf').pages[0].extract_text()",
         "def picture():",
         "    from PIL import Image",

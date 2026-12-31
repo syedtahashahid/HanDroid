@@ -26,7 +26,7 @@ def main():
         with open(os.path.join(HERE, "sources.lock"), "w") as f:
             for u, (_, h) in zip(urls, got): f.write(h + "  " + u + "\n")
     lines = [l.split() for l in open(os.path.join(HERE, "sources.lock"))]
-    key = hashlib.sha256(b"".join(open(os.path.join(HERE, n), "rb").read() for n in ("sources.lock", "pack.py", "pybox.c", "boot.py", "vfs.py"))).hexdigest()
+    key = hashlib.sha256(b"".join(open(os.path.join(HERE, n), "rb").read() for n in ("sources.lock", "pack.py", "pybox.c", "boot.py", "vfs.py", "handdocs.py"))).hexdigest()
     stamp = os.path.join(OUT, "stamp")
     if os.path.exists(stamp) and open(stamp).read() == key: return
     ndk = os.environ.get("ANDROID_NDK") or sys.exit("Set ANDROID_NDK to your Android NDK folder (tested with r30)")
@@ -67,7 +67,7 @@ def main():
     subprocess.run([strip, "--strip-unneeded"] + glob.glob(OUT + "/*.so"), check=True)
     # In a file of their own, so an update of these does not change the large one.
     with zipfile.ZipFile(os.path.join(OUT, "libpyboot.so"), "w", zipfile.ZIP_STORED) as z:
-        for n in ("boot.py", "vfs.py"): z.writestr(zipfile.ZipInfo(n), open(os.path.join(HERE, n), "rb").read())
+        for n in ("boot.py", "vfs.py", "handdocs.py"): z.writestr(zipfile.ZipInfo(n), open(os.path.join(HERE, n), "rb").read())
     subprocess.run([host + "/python/bin/python3.13", "-I", "-m", "compileall", "-q", "-b", "-j", "0", "-s", work, "--invalidation-mode", "unchecked-hash", work], stdout=subprocess.DEVNULL)
     count = 0
     # Not compressed inside: the APK compresses the whole file, and imports are quicker.
