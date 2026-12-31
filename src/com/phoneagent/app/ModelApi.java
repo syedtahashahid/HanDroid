@@ -27,6 +27,8 @@ final class ModelApi {
     private final String[] models;
     private final int rounds;
     private volatile boolean cancelled, redirected;
+    /** Leave the race at the first refusal, because a backup service is ready. */
+    private boolean early;
     private int current;
     /** Model to use for requests with a picture, or null for the usual order. */
     String pictureModel;
@@ -38,7 +40,8 @@ final class ModelApi {
     /** Told how long each used reply took and how big it was. */
     Meter meter = (m, ms, in, out, x) -> { };
     /** How long a model may stay silent before the next one is asked as well. */
-    long patience = 4000;
+    long patience = 2500;
+    private final Object raceLock = new Object();
 
     /** The user spoke while the AI was thinking, so its answer is no longer wanted. */
     static final class Redirected extends Exception {}
@@ -56,13 +59,69 @@ final class ModelApi {
     void cancel() { cancelled = true; }
 
     /** Gives up the request in progress. */
-    void redirect() { redirected = true; }
+    void redirect() { redirected = true; Runnable r = onRedirect; if (r != null) r.run(); }
+
+    /** Told at the same moment. */
+    volatile Runnable onRedirect;
 
     void ready() { redirected = false; }
+
+    /** Other services, asked one after the other when this one is busy. */
+    final List<ModelApi> helpers = new ArrayList<>();
+    private ModelApi parent;
+
+    void helper(ModelApi h) { h.parent = this; helpers.add(h); }
+
+    /** Another service only gets the plain conversation: extra fields of one service are errors at the next. */
+    static JSONArray plain(JSONArray messages) throws JSONException {
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject m = messages.getJSONObject(i), n = new JSONObject();
+            for (String k : new String[] {"role", "content", "tool_call_id"}) if (m.has(k)) n.put(k, m.get(k));
+            JSONArray calls = m.optJSONArray("tool_calls");
+            if (calls != null && calls.length() > 0) {
+                JSONArray c = new JSONArray();
+                for (int k = 0; k < calls.length(); k++) {
+                    JSONObject f = calls.getJSONObject(k).getJSONObject("function");
+                    c.put(new JSONObject().put("id", calls.getJSONObject(k).optString("id", "call_" + k)).put("type", "function")
+                        .put("function", new JSONObject().put("name", f.getString("name")).put("arguments", f.optString("arguments", "{}"))));
+                }
+                n.put("tool_calls", c);
+            }
+            if (!n.has("content")) n.put("content", calls == null ? "" : JSONObject.NULL);
+            out.put(n);
+        }
+        return out;
+    }
+
+    /** The first useful answer from another service, or null. */
+    private JSONObject help(JSONArray messages, JSONArray tools, Provider.Job job) throws Exception {
+        JSONArray plain = helpers.isEmpty() ? null : plain(messages);
+        for (ModelApi h : helpers) {
+            stopped();
+            List<String> order = new ArrayList<>(List.of(h.models));
+            order.removeIf(ModelApi::resting);
+            if (order.isEmpty()) continue;
+            Try t = h.race(order, plain, tools, job, null);
+            if (t.message == null) { Log.w("PhoneAgent", h.provider + " could not help: " + t.code); continue; }
+            count(t);
+            Log.w("PhoneAgent", h.provider + " helped out");
+            return plain(new JSONArray().put(t.message)).getJSONObject(0);
+        }
+        return null;
+    }
+
+    private void count(Try t) {
+        // Without exact counts, four bytes per token is a fair estimate.
+        boolean exact = t.usage != null && t.usage.optInt("prompt_tokens") > 0;
+        meter.add(t.model, t.ms, exact ? t.usage.optInt("prompt_tokens") : t.sent / 4,
+            exact ? t.usage.optInt("completion_tokens") : t.message.toString().length() / 4, exact);
+    }
 
     private void stopped() throws InterruptedException, Redirected {
         if (cancelled) throw new InterruptedException();
         if (redirected) throw new Redirected();
+        if (parent != null) parent.stopped();
     }
 
     private void pause(long ms) throws InterruptedException, Redirected {
@@ -82,7 +141,8 @@ final class ModelApi {
             order.add(pictureModel);
             return order;
         }
-        String preferred = (provider != null && !picture) ? provider.modelFor(job) : null;
+        // On control turns whichever of the two best models answered last stays first, so a slow one is not waited for at every step.
+        String preferred = (provider != null && !picture && job != Provider.Job.CONTROL) ? provider.modelFor(job) : null;
         if (preferred != null) order.add(preferred);
         for (int i = 0; i < models.length; i++) {
             String m = models[(current + i) % models.length];
@@ -100,12 +160,26 @@ final class ModelApi {
             List<String> order = orderFor(provider, models, current, picture, pictureModel, job);
             // A model that has just failed goes last, instead of costing every step a failed request.
             order.sort(java.util.Comparator.comparing(ModelApi::resting));
-            Try t = race(order, messages, tools, onText);
+            // The best model is resting: a quick backup service is better than this service's slower models.
+            boolean helped = false;
+            if (!picture && !helpers.isEmpty() && resting(models[0])) {
+                JSONObject m = help(messages, tools, job);
+                if (m != null) return m;
+                helped = true;
+            }
+            early = !picture && !helped && !helpers.isEmpty();
+            Try t = race(order, provider.limited() ? plain(messages) : messages, tools, job, onText);
+            if (t.message == null && t.early) {
+                JSONObject m = help(messages, tools, job);
+                if (m != null) return m;
+                // No backup could answer, so this service's other models get their turn.
+                early = false;
+                order.sort(java.util.Comparator.comparing(ModelApi::resting));
+                t = race(order, provider.limited() ? plain(messages) : messages, tools, job, onText);
+                helped = true;
+            }
             if (t.message != null) {
-                // Without exact counts, four bytes per token is a fair estimate.
-                boolean exact = t.usage != null && t.usage.optInt("prompt_tokens") > 0;
-                meter.add(t.model, t.ms, exact ? t.usage.optInt("prompt_tokens") : t.sent / 4,
-                    exact ? t.usage.optInt("completion_tokens") : t.message.toString().length() / 4, exact);
+                count(t);
                 for (int i = 0; i < models.length; i++) if (models[i].equals(t.model) && i != current && !picture && i < 2) {
                     // Only the two best stay in charge after helping out; the others are for emergencies.
                     current = i;
@@ -114,6 +188,10 @@ final class ModelApi {
                 return t.message;
             }
             boolean retry = t.code == 0 || t.code == 429 || t.code >= 500;
+            if ((retry || t.code == 402 || t.code == 413) && !picture && !helped) {
+                JSONObject m = help(messages, tools, job);
+                if (m != null) return m;
+            }
             if (retry && round < rounds && !picture) {
                 // Free tiers allow few requests per minute, so wait longer when rate limited.
                 long wait = (t.code == 429 ? 15000L : 2000L) * round;
@@ -143,17 +221,17 @@ final class ModelApi {
         JSONObject message;
         HttpURLConnection connection;
         final AtomicBoolean wanted = new AtomicBoolean(true);
-        volatile boolean finished;
+        volatile boolean finished, early;
         JSONObject usage;
         long ms;
-        int sent;
+        int sent, tokens;
     }
 
     /** Asks the models in order, adding the next one when all so far are slow or failed. The first to answer wins. */
-    private Try race(List<String> order, JSONArray messages, JSONArray tools, Consumer<String> onText) throws Exception {
+    private Try race(List<String> order, JSONArray messages, JSONArray tools, Provider.Job job, Consumer<String> onText) throws Exception {
         List<Try> tries = new ArrayList<>();
         AtomicReference<Try> winner = new AtomicReference<>();
-        long nextAt = 0;
+        long nextAt = 0, began = System.currentTimeMillis();
         try {
             while (true) {
                 stopped();
@@ -171,18 +249,41 @@ final class ModelApi {
                 }
                 // A wrong key or an empty account fails the same way on every model.
                 if (best != null && (best.code == 401 || best.code == 402)) return best;
+                if (early && best != null && running == 0 && winner.get() == null && (best.code == 429 || best.code >= 500)) {
+                    best.early = true;
+                    return best;
+                }
                 boolean more = tries.size() < order.size();
                 if (running == 0 && !more) return best;
-                if (more && winner.get() == null && (running == 0 || System.currentTimeMillis() >= nextAt)) {
+                long now = System.currentTimeMillis();
+                if (!helpers.isEmpty() && winner.get() == null && running > 0 && now - began > 12000) {
+                    // Nobody has said a word yet, so another service is asked instead of waiting on.
+                    for (Try t : tries) if (!t.finished) RESTING.put(t.model, now + REST_MS);
+                    Try late = new Try();
+                    late.text = provider.company + " did not answer";
+                    return late;
+                }
+                if (more && winner.get() == null && (running == 0 || now >= nextAt)) {
                     if (!tries.isEmpty()) Log.w("PhoneAgent", "also asking " + order.get(tries.size()));
                     Try t = new Try();
                     t.model = order.get(tries.size());
-                    byte[] body = request(t.model, messages, tools, onText != null && provider == Provider.NVIDIA);
+                    byte[] body = request(t.model, messages, tools, onText != null);
+                    t.tokens = tokens(messages, body.length);
                     tries.add(t);
+                    String no = !provider.free(t.model) ? "This model is not free" : Quota.book.why(provider, t.model, t.tokens + (provider == Provider.GROQ ? 1500 : 0), now);
+                    if (no != null) {
+                        t.code = 429;
+                        t.text = no;
+                        t.finished = true;
+                        continue;
+                    }
+                    Quota.book.sent(provider, t.model, t.tokens, now);
                     new Thread(() -> send(t, body, winner, onText), "request").start();
-                    nextAt = System.currentTimeMillis() + patience;
+                    nextAt = provider.limited() ? Long.MAX_VALUE : now + patience;
+                    continue;
                 }
-                Thread.sleep(20);
+                long waitMs = (more && winner.get() == null) ? Math.max(10L, Math.min(200L, nextAt - now)) : 100L;
+                synchronized (raceLock) { raceLock.wait(waitMs); }
             }
         } finally {
             // Closing can wait for the network, so it never happens on this thread.
@@ -198,8 +299,18 @@ final class ModelApi {
 
     private static int rank(int code) { return code == 401 || code == 402 ? 4 : code == 429 ? 3 : code >= 500 || code == 0 ? 2 : 1; }
 
-    private static byte[] request(String model, JSONArray messages, JSONArray tools, boolean stream) throws JSONException {
-        JSONObject r = new JSONObject().put("model", model).put("messages", messages).put("tools", tools).put("stream", stream).put("max_tokens", 8192);
+    /** A rough size. Pictures are counted by the service per picture, not per letter. */
+    private static int tokens(JSONArray messages, int bytes) {
+        String last = messages.length() == 0 ? "" : messages.opt(messages.length() - 1).toString();
+        return last.contains("data:image") ? 1500 : Math.round(bytes / 3.8f);
+    }
+
+    private byte[] request(String model, JSONArray messages, JSONArray tools, boolean stream) throws JSONException {
+        JSONObject r = new JSONObject().put("model", model).put("messages", messages).put("stream", stream).put("max_tokens", provider == Provider.GROQ ? 1500 : provider.limited() ? 3000 : 8192);
+        if (tools.length() > 0) r.put("tools", tools);
+        if (provider == Provider.OPENROUTER) r.put("reasoning", new JSONObject().put("effort", "low"));
+        else if (provider == Provider.CLOUDFLARE && model.contains("qwen")) r.put("chat_template_kwargs", new JSONObject().put("enable_thinking", false));
+        else if (provider.limited()) r.put("reasoning_effort", "low");
         // Some NVIDIA models have an on/off switch, or fixed thinking, instead of effort levels.
         if (model.startsWith("stepfun-ai/")) r.put("chat_template_kwargs", new JSONObject().put("enable_thinking", true));
         else if (model.startsWith("qwen/")) r.put("chat_template_kwargs", new JSONObject().put("enable_thinking", false));
@@ -210,14 +321,14 @@ final class ModelApi {
     private void send(Try t, byte[] body, AtomicReference<Try> winner, Consumer<String> onText) {
         long began = System.currentTimeMillis();
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(provider.endpoint).openConnection();
+            HttpURLConnection c = (HttpURLConnection) new URL(provider.endpoint(key)).openConnection();
             t.connection = c;
             c.setConnectTimeout(15000);
             c.setReadTimeout(models.length > 1 ? 30000 : rounds == 1 ? 45000 : 90000);
             c.setDoOutput(true);
             c.setFixedLengthStreamingMode(body.length);
             c.setRequestProperty("Content-Type", "application/json");
-            c.setRequestProperty("Authorization", "Bearer " + key);
+            c.setRequestProperty("Authorization", "Bearer " + provider.bearer(key));
             try (OutputStream o = c.getOutputStream()) { o.write(body); }
             int code = c.getResponseCode();
             if (code == 200 && String.valueOf(c.getContentType()).contains("event-stream")) {
@@ -240,6 +351,8 @@ final class ModelApi {
                     if (winner.compareAndSet(null, t)) t.message = choice.getJSONObject("message");
                 }
             }
+            if (t.usage != null) Quota.book.paid(provider, t.model, t.tokens, t.usage.optDouble("neurons", 0));
+            if (provider.limited() && code == 429 && t.text.matches("(?is).*(per[- ]day|daily).*")) Quota.book.full(provider, t.model, System.currentTimeMillis());
             // 202 means "still queued", which is as good as unavailable here.
             t.code = code == 202 ? 503 : code;
             if (t.code == 429 || t.code >= 500) RESTING.put(t.model, System.currentTimeMillis() + REST_MS); else if (t.code == 200) RESTING.remove(t.model);
@@ -252,10 +365,12 @@ final class ModelApi {
             if (t.wanted.get()) Log.w("PhoneAgent", t.model + " network error " + e.getClass().getSimpleName() + " after " + (System.currentTimeMillis() - began) + " ms");
         } finally {
             HttpURLConnection c = t.connection;
-            if (c != null) c.disconnect();
+            // Keep pooled keep-alive sockets open on clean 200 OK completions; only force-disconnect on aborted/error paths.
+            if (c != null && (t.code != 200 || !t.wanted.get())) c.disconnect();
             t.ms = System.currentTimeMillis() - began;
             t.sent = body.length;
             t.finished = true;
+            synchronized (raceLock) { raceLock.notifyAll(); }
         }
     }
 

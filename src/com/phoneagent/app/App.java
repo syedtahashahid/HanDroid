@@ -15,6 +15,8 @@ public class App extends Application {
         // The Python sandbox runs in a process that may not open any of the app's files.
         if (android.os.Process.isIsolated()) return;
         Chat.init(this);
+        Quota.init(this);
+        KeyFile.take(this);
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             private void count(Activity a, int by) {
                 // This one is invisible and only starts a conversation.

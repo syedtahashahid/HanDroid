@@ -104,12 +104,36 @@ final class ModelTest {
             threads.add(t);
             t.start();
         }
+        // The services that look at pictures while a task runs, asked the same way as there.
+        String[] seen = {null};
+        if (pictures) for (Provider q : new Provider[] {Provider.CLOUDFLARE, Provider.OPENROUTER}) {
+            String k = q == p || q.eyes() == null ? null : KeyStoreBox.load(c, q);
+            if (k == null) continue;
+            Thread t = new Thread(() -> {
+                long began = System.currentTimeMillis();
+                String result;
+                try {
+                    String r = new ModelApi(q, k, s -> { }, new String[] {q.eyes()}, 1).chat(new JSONArray().put(new JSONObject().put("role", "user").put("content", new JSONArray()
+                        .put(new JSONObject().put("type", "text").put("text", "This is a phone screen. Reply only with x,y as integers 0-999: the centre of the green Go button."))
+                        .put(new JSONObject().put("type", "image_url").put("image_url", new JSONObject().put("url", "data:image/jpeg;base64," + jpeg))))), new JSONArray()).optString("content");
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,3})\\D+(\\d{1,3})").matcher(r);
+                    boolean hit = m.find() && Math.abs(Integer.parseInt(m.group(1)) - X) < 140 && Math.abs(Integer.parseInt(m.group(2)) - Y) < 30;
+                    result = (hit ? "OK" : "MISSED") + ", " + r.trim() + " (target " + X + "," + Y + ")";
+                    if (hit) synchronized (seen) { if (seen[0] == null || q == Provider.CLOUDFLARE) seen[0] = q.company; }
+                } catch (Exception e) { result = "failed: " + e.getMessage(); }
+                String line = q.company + ": " + result + ", " + (System.currentTimeMillis() - began) / 100 / 10.0 + " s";
+                Log.w("PhoneAgent", "test " + line);
+                say.accept(line);
+            });
+            threads.add(t);
+            t.start();
+        }
         new Thread(() -> {
             try { for (Thread t : threads) t.join(); } catch (InterruptedException e) { return; }
             good.sort((a, b) -> Double.compare((Double) a[0], (Double) b[0]));
             if (!good.isEmpty()) prefs(c).edit().putString(slot(p, pictures), (String) good.get(0)[1])
                 .putString(pictures ? "picture_tested" : p.name() + "_tested", (String) good.get(0)[1]).apply();
-            String end = good.isEmpty() ? "No model passed the test." : "Will use first: " + good.get(0)[1];
+            String end = good.isEmpty() ? seen[0] != null ? "Pictures work, with " + seen[0] + "." : "No model passed the test." : "Will use first: " + good.get(0)[1];
             Log.w("PhoneAgent", "test " + end);
             say.accept(end);
         }).start();

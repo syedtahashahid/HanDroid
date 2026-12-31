@@ -22,8 +22,12 @@ part eng.traineddata $T/eng.traineddata 7d4322bd2a7749724879683fc3912cb542f19906
 part urd.traineddata $T/urd.traineddata 62e8250ce2a994106e313a82e26a516a39e2cf159d0ce3c5b5008387fd0d555f
 python3 -I -c 'import zipfile;z=zipfile.ZipFile("libs/ocr.aar");open("libs/ocr.jar","wb").write(z.read("classes.jar"))'
 [ -f $L/libsherpa-onnx-jni.so ] || python3 -I -c 'import tarfile;t=tarfile.open("libs/android.tar.bz2");open("libs/libsherpa-onnx-jni.so","wb").write(t.extractfile("./jniLibs/arm64-v8a/libsherpa-onnx-jni.so").read())'
-javac -encoding UTF-8 -d build/test $S/Gate.java $S/Provider.java $S/Speech.java $S/Recall.java $S/Times.java $S/VoiceGate.java $S/Bunzip.java $S/Untar.java $S/Strokes.java $S/Keys.java $S/Roman.java $S/FileNames.java $S/ServiceList.java $S/ShellGuard.java $S/DocTools.java $S/Stuck.java $S/WebText.java tests/ReliableTest.java tests/DocToolsTest.java tests/ShellGuardTest.java tests/ServiceListTest.java tests/TimesTest.java tests/VoiceGateTest.java tests/UnpackTest.java tests/HandTest.java tests/RomanTest.java tests/FileNamesTest.java tests/GateTest.java tests/SpeechTest.java tests/RecallTest.java
+javac -encoding UTF-8 -d build/test $S/Gate.java $S/Provider.java $S/Speech.java $S/Recall.java $S/Times.java $S/VoiceGate.java $S/Bunzip.java $S/Untar.java $S/Strokes.java $S/Keys.java $S/Roman.java $S/FileNames.java $S/ServiceList.java $S/ShellGuard.java $S/DocTools.java $S/Stuck.java $S/WebText.java $S/ScreenGraph.java $S/TaskApps.java $S/Blobs.java $S/Kit.java $S/Pick.java $S/NoAsk.java $S/Limits.java tests/KitTest.java tests/BlobsTest.java tests/DrawTest.java tests/ScreenGraphTest.java tests/ReliableTest.java tests/DocToolsTest.java tests/ShellGuardTest.java tests/ServiceListTest.java tests/TimesTest.java tests/VoiceGateTest.java tests/UnpackTest.java tests/HandTest.java tests/RomanTest.java tests/FileNamesTest.java tests/GateTest.java tests/SpeechTest.java tests/RecallTest.java
+java -cp build/test com.phoneagent.app.ScreenGraphTest
 java -cp build/test com.phoneagent.app.GateTest
+java -cp build/test com.phoneagent.app.DrawTest
+java -cp build/test com.phoneagent.app.BlobsTest
+java -cp build/test com.phoneagent.app.KitTest
 java -cp build/test com.phoneagent.app.ShellGuardTest
 java -cp build/test com.phoneagent.app.DocToolsTest
 java -cp build/test com.phoneagent.app.ReliableTest
@@ -38,8 +42,9 @@ java -cp build/test com.phoneagent.app.FileNamesTest
 java -cp build/test com.phoneagent.app.ServiceListTest
 # Optional: set JSON_JAR to an org.json jar to also test streamed replies and saved chats.
 if [ -n "${JSON_JAR:-}" ]; then
-  javac -encoding UTF-8 -cp "$JSON_JAR" -d build/test $S/StreamReply.java $S/Chats.java $S/Sequence.java tests/SequenceTest.java tests/StreamTest.java tests/ChatsTest.java
+  javac -encoding UTF-8 -cp "$JSON_JAR" -d build/test $S/StreamReply.java $S/Chats.java $S/Sequence.java $S/Sketch.java $S/Strokes.java tests/SketchTest.java tests/SequenceTest.java tests/StreamTest.java tests/ChatsTest.java
   java -cp "build/test:$JSON_JAR" com.phoneagent.app.StreamTest
+  java -cp "build/test:$JSON_JAR" com.phoneagent.app.SketchTest
   java -cp "build/test:$JSON_JAR" com.phoneagent.app.ChatsTest
   java -cp "build/test:$JSON_JAR" com.phoneagent.app.SequenceTest
 fi

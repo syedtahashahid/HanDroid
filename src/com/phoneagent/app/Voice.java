@@ -160,11 +160,17 @@ final class Voice implements RecognitionListener {
         main.removeCallbacks(restart);
         if (closed || paused || ear == null) return;
         echoHeard = sound = false;
-        ear.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        // The user's own names and words are recognised better when the speech service knows them.
+        java.util.ArrayList<String> own = new java.util.ArrayList<>();
+        for (String w : Prefs.words(context).split("[,\n،]")) if (!w.trim().isEmpty()) own.add(w.trim());
+        ear.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putStringArrayListExtra("android.speech.extra.BIASING_STRINGS", own)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.equals(Roman.MIXED) ? "hi-IN" : language)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.getPackageName())
-            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true));
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 800L));
     }
 
     private void again(long ms) {
@@ -185,7 +191,7 @@ final class Voice implements RecognitionListener {
     }
 
     /** True while the user seems to be in the middle of a sentence. */
-    boolean userTalking() { return ownTalking && SystemClock.uptimeMillis() - ownSince < 40000 || SystemClock.uptimeMillis() - talkingAt < 2500; }
+    boolean userTalking() { return ownTalking && SystemClock.uptimeMillis() - ownSince < 40000 || SystemClock.uptimeMillis() - talkingAt < 900; }
 
     /** The last moment either side was talking, to notice when a conversation is over. */
     long lastTalk() { return busy ? SystemClock.uptimeMillis() : Math.max(quietSince, lastHeard); }

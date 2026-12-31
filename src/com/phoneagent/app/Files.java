@@ -155,7 +155,7 @@ final class Files {
     }
 
     /** An address that other apps may open. */
-    private static Uri address(Context c, File f) throws Exception {
+    static Uri address(Context c, File f) throws Exception {
         Uri files = MediaStore.Files.getContentUri("external");
         try (Cursor q = c.getContentResolver().query(files, new String[] {"_id"}, "_data=?", new String[] {f.getPath()}, null)) {
             if (q != null && q.moveToFirst()) {

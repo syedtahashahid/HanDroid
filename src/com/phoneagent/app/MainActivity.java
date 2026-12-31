@@ -136,9 +136,8 @@ public class MainActivity extends Activity {
         c.addView(live, ui.wide(0));
         LinearLayout chips = ui.row();
         safety = chip(() -> new AlertDialog.Builder(this).setTitle("Safety").setSingleChoiceItems(Prefs.SAFETY, Prefs.safety(this), (d, i) -> {
-            Prefs.of(this).edit().putInt("safety", i).apply();
             d.dismiss();
-            chips();
+            Prefs.setSafety(this, i, this::chips);
         }).setNegativeButton("Cancel", null).show());
         plan = chip(() -> { Prefs.of(this).edit().putBoolean("plan", !Prefs.plan(this)).apply(); chips(); });
         chips.addView(safety);
@@ -152,7 +151,7 @@ public class MainActivity extends Activity {
         LinearLayout r = ui.row();
         r.addView(ui.icon(R.drawable.ic_image, "Add a picture", ui.soft, ui.back, 48, this::pick));
         box = new EditText(this);
-        box.setHint("Type a task");
+        box.setHint(Urdu.of(this, "Type a task"));
         box.setHintTextColor(ui.soft);
         box.setTextColor(ui.text);
         box.setTextSize(16);
@@ -184,8 +183,8 @@ public class MainActivity extends Activity {
     private void chips() {
         int s = Prefs.safety(this);
         safety.setText(Prefs.SAFETY[s]);
-        safety.setBackground(ui.pressable(ui.raised, 18));
-        safety.setTextColor(ui.text);
+        safety.setBackground(ui.pressable(s == Prefs.NEVER ? ui.accent : ui.raised, 18));
+        safety.setTextColor(s == Prefs.NEVER ? ui.onAccent : ui.text);
         boolean on = Prefs.plan(this);
         plan.setText(on ? "✓ Plan first" : "Plan first");
         plan.setContentDescription("Plan first, " + (on ? "on" : "off"));
@@ -206,9 +205,9 @@ public class MainActivity extends Activity {
 
     private void pick() {
         Provider p = Prefs.provider(this);
-        if (p == Provider.NVIDIA && ModelTest.pictureModel(this, p) == null) {
+        if (p == Provider.NVIDIA && ModelTest.pictureModel(this, p) == null && KeyStoreBox.load(this, Provider.CLOUDFLARE) == null) {
             new AlertDialog.Builder(this).setTitle("Pictures are not available yet")
-                .setMessage("No NVIDIA model has passed the picture test. Run \"Test with a picture\" in Settings; if a model passes, you can add pictures.")
+                .setMessage("NVIDIA's models do not see pictures now. Add a free Cloudflare key in Settings, Backup services.")
                 .setPositiveButton("Open Settings", (d, w) -> page("settings")).setNegativeButton("Close", null).show();
             return;
         }
@@ -357,10 +356,10 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ui.dp(112), ui.dp(112));
         lp.bottomMargin = ui.dp(20);
         list.addView(logo, lp);
-        TextView t = ui.text("What should I do on your phone?", 24, ui.text);
+        TextView t = ui.text(Urdu.of(this, "What should I do on your phone?"), 24, ui.text);
         t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         list.addView(t);
-        list.addView(ui.text("Tap the microphone and talk, or type. Touch the screen at any time to take over.", 15, ui.soft), ui.wide(6));
+        list.addView(ui.text(Urdu.of(this, "Tap the microphone and talk, or type. Touch the screen at any time to take over."), 15, ui.soft), ui.wide(6));
         for (String s : IDEAS) {
             TextView b = ui.text(s, 15, ui.text);
             b.setPadding(ui.dp(16), ui.dp(13), ui.dp(16), ui.dp(13));

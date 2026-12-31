@@ -8,7 +8,7 @@ import java.util.Arrays;
  */
 final class VoiceGate {
     static final int RATE = 16000, BLOCK = 512;
-    private static final int HOP = 6400, WINDOW = 24000, MIN = 12800, BEFORE = 6400, PAUSE = 11200, GONE = 20800, LONGEST = 25 * RATE, EDGE = 12800;
+    private static final int HOP = 4800, WINDOW = 24000, MIN = 12800, BEFORE = 6400, PAUSE = 7200, GONE = 14400, LONGEST = 25 * RATE, EDGE = 12800;
     static double EDGE_SLACK = 0.15;
 
     /** Chance from 0 to 1 that a block of sound is speech. */

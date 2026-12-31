@@ -81,6 +81,7 @@ public class PageActivity extends Activity {
             case "workspace": return "Workspace";
             case "stats": return "Statistics";
             case "log": return "Technical log";
+            case "deeds": return "Done without asking";
             default: return "Settings";
         }
     }
@@ -106,6 +107,7 @@ public class PageActivity extends Activity {
                 case "access": access(); break;
                 case "workspace": workspace(); break;
                 case "stats": stats(); break;
+                case "deeds": deeds(); break;
                 case "log":
                     TextView t = ui.text(Chat.logText(), 12, ui.soft);
                     t.setTypeface(Typeface.MONOSPACE);
@@ -124,7 +126,7 @@ public class PageActivity extends Activity {
         LinearLayout l = ui.column();
         l.setBackground(ui.pressable(ui.card, 16));
         l.setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12));
-        l.addView(ui.text(title, 16, ui.text));
+        l.addView(ui.text(Urdu.of(this, title), 16, ui.text));
         if (below != null && !below.isEmpty()) {
             TextView t = ui.text(below, 14, ui.soft);
             t.setMaxLines(4);
@@ -141,7 +143,7 @@ public class PageActivity extends Activity {
         r.setBackground(ui.pressable(ui.card, 16));
         r.setPadding(ui.dp(16), ui.dp(12), ui.dp(12), ui.dp(12));
         LinearLayout words = ui.column();
-        words.addView(ui.text(title, 16, ui.text));
+        words.addView(ui.text(Urdu.of(this, title), 16, ui.text));
         words.addView(ui.text(below, 14, ui.soft), ui.wide(2));
         r.addView(words, Ui.rest());
         Switch s = new Switch(this);
@@ -226,7 +228,7 @@ public class PageActivity extends Activity {
 
     private void step(int n, boolean ok, String title, String text, String button, Runnable go) {
         LinearLayout c = ui.card();
-        TextView t = ui.text((ok ? "✓  " : n + ".  ") + title, 17, ok ? ui.good : ui.text);
+        TextView t = ui.text((ok ? "✓  " : n + ".  ") + Urdu.of(this, title), 17, ok ? ui.good : ui.text);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         c.addView(t);
         c.addView(ui.text(text, 15, ui.soft), ui.wide(4));
@@ -274,7 +276,7 @@ public class PageActivity extends Activity {
 
     private static String privacy(Provider p) {
         return "While a task runs, the names of your apps, your saved preferences, recent messages of the open chat, text on the screen, names of files you ask about, and pictures if switched on, are sent to "
-            + p.company + "." + (p == Provider.GEMINI ? " On the free tier, Google may use them to improve its products." : "")
+            + p.company + "." + " When it is busy, the same goes to the backup services you added a key for. Pictures of screens may go to the picture service." + (p == Provider.GEMINI ? " On the free tier, Google may use them to improve its products." : "")
             + " So is the text of files you ask it to read. Web searches go to DuckDuckGo."
             + " When you talk, the phone's speech service may send your voice to its provider. With \"My voice\", speech is read on the phone instead."
             + " With \"Hey Handroid\" on, the phone itself listens for the name while the screen is on. That sound is not stored or sent."
@@ -282,12 +284,61 @@ public class PageActivity extends Activity {
     }
 
     private void key() {
-        Provider p = Prefs.provider(this);
-        edit(p.company + " API key", "", "Paste your key", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, k -> {
-            if (k.isEmpty()) return;
-            if (!p.accepts(k)) { toast("That does not look like a " + p.company + " key"); return; }
-            try { KeyStoreBox.save(this, p, k); toast("Key saved"); } catch (Exception e) { toast("The key could not be saved"); }
-        });
+        key(Prefs.provider(this));
+    }
+
+    private void key(Provider p) {
+        if (p == Provider.CLOUDFLARE) {
+            // Its address needs the account as well, so both are asked for and saved together.
+            edit("Cloudflare account ID", "", "32 letters and digits", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, id -> {
+                if (id.isEmpty()) return;
+                main.post(() -> edit("Cloudflare API token", "", "Paste your token", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, k -> saveKey(p, id.trim().toLowerCase(java.util.Locale.ROOT) + ":" + k.trim())));
+            });
+            return;
+        }
+        edit(p.company + " API key", "", "Paste your key", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, k -> { if (!k.isEmpty()) saveKey(p, k.trim()); });
+    }
+
+    private void saveKey(Provider p, String k) {
+        if (!p.accepts(k)) { toast("That does not look like a " + p.company + " key"); return; }
+        try { KeyStoreBox.save(this, p, k); toast("Key saved"); draw(); } catch (Exception e) { toast("The key could not be saved"); }
+    }
+
+    /** What else the settings offer for each extra service. */
+    private void helpers() {
+        body.addView(ui.heading("Backup services"));
+        toggle("Use them when the main one is busy", "Asked one after the other, inside their free limits", Prefs.of(this).getBoolean("helpers", true), v -> Prefs.of(this).edit().putBoolean("helpers", v).apply());
+        for (Provider p : new Provider[] {Provider.GROQ, Provider.CLOUDFLARE, Provider.OPENROUTER}) {
+            boolean has = KeyStoreBox.load(this, p) != null;
+            String use = p == Provider.GROQ ? "Fastest, for short tasks" : p == Provider.CLOUDFLARE ? "Text and pictures" : "Pictures of games";
+            item(p.toString(), use + ". " + (has ? Quota.book.left(p, System.currentTimeMillis()) + ". Key saved, tap to replace it." : "No key yet. Tap to add it."), () -> key(p));
+        }
+        toggle("OpenRouter for text too", "Its free models may learn from what they get, so this is off unless you want it", Prefs.of(this).getBoolean("router_text", false), v -> Prefs.of(this).edit().putBoolean("router_text", v).apply());
+    }
+
+    /** What was done in no-questions mode. */
+    private void deeds() {
+        JSONArray a = Deeds.all(this);
+        body.addView(ui.text(a.length() == 0 ? "Nothing yet. Steps that would normally need your tap are listed here while Safety is set to never ask." : "The newest is at the top. This list stays on your phone.", 14, ui.soft), ui.wide(8));
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("EEE d MMM, HH:mm", java.util.Locale.ENGLISH);
+        for (int i = a.length() - 1; i >= 0; i--) item(a.optJSONObject(i).optString("s"), f.format(new java.util.Date(a.optJSONObject(i).optLong("t"))), null);
+        if (a.length() > 0) body.addView(ui.button("Clear the list", false, () -> sure("Clear this list?", "", "Clear", () -> Deeds.clear(this))), ui.wide(16));
+    }
+
+    /** Saves the technical log as a file the user can look at and send. */
+    private void report() {
+        new AlertDialog.Builder(this).setTitle("Report a problem").setMessage("Makes a text file with the steps since the app was started, including what you asked for. It contains no keys. Nothing is sent: you choose what to do with the file.")
+            .setPositiveButton("Make the file", (d, w) -> {
+                try {
+                    java.io.File dir = Files.access() ? new java.io.File(Files.root(), "Download/Handroid") : getExternalFilesDir(null);
+                    dir.mkdirs();
+                    java.io.File f = new java.io.File(dir, "problem-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(new java.util.Date()) + ".txt");
+                    String head = "Handroid " + getPackageManager().getPackageInfo(getPackageName(), 0).versionName + ", " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE
+                        + "\nAI: " + Prefs.provider(this) + ", language " + Prefs.LANGUAGES[Prefs.language(this)][0] + ", safety: " + Prefs.SAFETY[Prefs.safety(this)] + "\n\n";
+                    java.nio.file.Files.write(f.toPath(), (head + Chat.logText()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    toast("Saved as " + f.getName() + (Files.access() ? " in Download/Handroid" : ""));
+                } catch (Exception e) { toast("The file could not be saved"); }
+            }).setNegativeButton("Cancel", null).show();
     }
 
     // ---- Settings ----
@@ -301,8 +352,11 @@ public class PageActivity extends Activity {
         item("AI service", p.toString(), () -> choose("AI service", companies, p.ordinal(), i -> s.edit().putInt("provider", i).apply()));
         item(p.company + " API key", KeyStoreBox.load(this, p) == null ? "Not added yet" : "Saved, encrypted on this phone. Tap to replace it.", this::key);
         item("Test the models", "Finds the fastest one that works. Takes up to 45 seconds.", () -> test(false));
-        item("Test with a picture", ModelTest.pictureModel(this, p) == null ? "No model has passed yet" : "Passed: " + ModelTest.pictureModel(this, p), () -> test(true));
+        item("Test with a picture", ModelTest.pictureModel(this, p) == null ? KeyStoreBox.load(this, Provider.CLOUDFLARE) != null ? "Pictures go to Cloudflare" : "No model has passed yet" : "Passed: " + ModelTest.pictureModel(this, p), () -> test(true));
+        helpers();
         body.addView(ui.heading("Talking"));
+        toggle("Menus in Urdu", "Titles and buttons of this app", Urdu.on(this), v -> { s.edit().putBoolean("menus_urdu", v).apply(); main.post(this::recreate); });
+        item("My words", Prefs.words(this).isEmpty() ? "Names and words it often gets wrong. It then recognises them better." : Prefs.words(this), () -> edit("My words", Prefs.words(this), "Ali, Keep Notes, naat", InputType.TYPE_CLASS_TEXT, w -> { s.edit().putString("words", w.length() > 600 ? w.substring(0, 600) : w.trim()).apply(); draw(); }));
         String[] names = new String[Prefs.LANGUAGES.length];
         for (int i = 0; i < names.length; i++) names[i] = Prefs.LANGUAGES[i][0];
         item("I speak", names[Prefs.language(this)], () -> choose("I speak", names, Prefs.language(this), i -> s.edit().putInt("language", i).apply()));
@@ -320,22 +374,45 @@ public class PageActivity extends Activity {
         toggle("Listen when I open it", "A tap on the Handroid icon starts listening at once", Prefs.of(this).getBoolean("listen", true), v -> s.edit().putBoolean("listen", v).apply());
         toggle("Floating logo", "Stays at the edge of the screen in other apps. Tap it to talk, drag it to move or hide it.", Bubble.on(this), v -> s.edit().putBoolean("bubble", v).apply());
         body.addView(ui.heading("Safety and control"));
-        item("Safety", Prefs.SAFETY[Prefs.safety(this)], () -> choose("Safety", Prefs.SAFETY, Prefs.safety(this), i -> s.edit().putInt("safety", i).apply()));
+        item("Safety", Prefs.SAFETY[Prefs.safety(this)], () -> choose("Safety", Prefs.SAFETY, Prefs.safety(this), i -> Prefs.setSafety(this, i, this::draw)));
+        if (Prefs.safety(this) == Prefs.NEVER) {
+            toggle("Still ask before paying and deleting", "Everything else goes on without questions", Prefs.keepAsking(this), v -> s.edit().putBoolean("keep_asking", v).apply());
+            int[] limits = {5, 20, 50, 0};
+            String[] names2 = {"5 a day", "20 a day", "50 a day", "No limit"};
+            int now = 1;
+            for (int i = 0; i < limits.length; i++) if (limits[i] == Prefs.contactLimit(this)) now = i;
+            int at = now;
+            item("Messages and calls per day", names2[at] + " without asking. " + Deeds.contacts(this) + " today.", () -> choose("Messages and calls per day", names2, at, i -> s.edit().putInt("contact_limit", limits[i]).apply()));
+        }
+        item("Done without asking", Deeds.all(this).length() == 0 ? "Nothing yet" : Deeds.all(this).length() + " steps", () -> open("deeds"));
         toggle("Plan first", "Shows its plan and waits for your OK", Prefs.plan(this), v -> s.edit().putBoolean("plan", v).apply());
         toggle("Fast", "Shorter pauses. Slow apps may need more tries.", Prefs.fast(this), v -> s.edit().putBoolean("fast", v).apply());
-        toggle("Screenshot as backup", "Only when a screen has few readable buttons", Prefs.pictures(this), v -> s.edit().putBoolean("pictures", v).apply());
+        Provider eyes = Prefs.eyes(this);
+        Provider[] can = {null, Provider.CLOUDFLARE, Provider.GEMINI, Provider.OPENROUTER, Provider.NVIDIA};
+        String[] looks = new String[can.length];
+        int looking = 0;
+        for (int i = 0; i < can.length; i++) { looks[i] = can[i] == null ? "Automatic" : can[i].toString(); if (can[i] == eyes) looking = i; }
+        int seeing = looking;
+        item("AI for pictures", looks[seeing] + (eyes != null && KeyStoreBox.load(this, eyes) == null ? ". Its key is missing." : "") + ". For games, drawings and screens without readable buttons. Automatic uses Cloudflare, which does not keep them, and OpenRouter only for games. Never for passwords or banking.",
+            () -> choose("AI for pictures", looks, seeing, i -> {
+                s.edit().putString("eyes", can[i] == null ? "" : can[i].name()).apply();
+                if (can[i] != null && KeyStoreBox.load(this, can[i]) == null) key(can[i]);
+            }));
+        toggle("Screenshot as backup", "For games and screens with few readable buttons", Prefs.pictures(this), v -> s.edit().putBoolean("pictures", v).apply());
         int never = new Memory(this).neverOpen().size();
         item("Apps it may not open", never == 0 ? "None chosen. Banking and payment apps are always blocked." : never + " chosen, plus banking and payment apps", this::apps);
         int free = new Memory(this).alwaysAllowed().size();
-        item("Allowed apps", (free == 0 ? "None yet. It asks the first time it uses an app." : free + " allowed.") + " Inside them it asks only before something serious, like sending, paying or deleting.", this::allowed);
+        item("Allowed apps", (free == 0 ? "None yet. It asks the first time it uses an app." : free + " allowed.") + (Prefs.safety(this) == Prefs.NEVER ? " Not used now: Safety is set to never ask." : " Inside them it asks only before something serious, like sending, paying or deleting."), this::allowed);
+        item("Apps for tasks", "Drawing, notes, music and more: choose which app it uses", this::taskApps);
         body.addView(ui.heading("Your things"));
         item("Memory", "Preferences and learned tasks", () -> open("memory"));
         item("Workspace", "Shell and document tools ready", () -> open("workspace"));
         item("Scheduled tasks", Schedules.all(this).length() == 0 ? "None" : Schedules.all(this).length() + " saved", () -> open("schedules"));
         item("Statistics", "Speed and size of AI replies", () -> open("stats"));
         body.addView(ui.heading("Help"));
-        item("Background and access", missing() == 0 ? "Always on. Everything is allowed." : missing() + " not allowed yet: battery, files, notifications or exact times", () -> open("access"));
+        item("Background and access", missing() == 0 ? extras() == 0 ? "Always on. Everything is allowed." : "Always on. " + extras() + " of 5 permissions for calls, contacts, notifications, location and brightness are still off." : missing() + " not allowed yet: battery, files, notifications or exact times", () -> open("access"));
         item("Setup", Starter.setUp(this) ? "Everything needed is on" : "Something is missing", () -> open("setup"));
+        item("Report a problem", "Makes a file with the last steps, for finding faults", this::report);
         item("Technical log", "Since the app was last started. Never includes your key.", () -> open("log"));
         body.addView(ui.text(privacy(p), 13, ui.soft), ui.wide(20));
     }
@@ -369,6 +446,28 @@ public class PageActivity extends Activity {
         t.setPadding(ui.dp(22), ui.dp(12), ui.dp(22), 0);
         new AlertDialog.Builder(this).setTitle(picture ? "Picture test" : "Model test").setView(t).setPositiveButton("Close", (d, w) -> draw()).show();
         ModelTest.run(getApplicationContext(), p, k, picture, line -> main.post(() -> t.append(line + "\n\n")));
+    }
+
+    /** First the kind of task, then the app for it. */
+    private void taskApps() {
+        Map<String, String> apps = new java.util.LinkedHashMap<>(AgentService.apps(this)), chosen = Prefs.taskApps(this);
+        Set<String> never = new Memory(this).neverOpen();
+        apps.entrySet().removeIf(e -> never.contains(e.getKey()) || Gate.blockedPackage(e.getKey()) || Gate.moneyApp(e.getKey() + " " + e.getValue()));
+        String[] rows = new String[TaskApps.TASKS.size()];
+        for (int i = 0; i < rows.length; i++) {
+            String t = TaskApps.TASKS.get(i), p = TaskApps.pick(t, chosen.get(t), apps);
+            rows[i] = t + ": " + (p == null ? "automatic" : apps.get(p));
+        }
+        new AlertDialog.Builder(this).setTitle("Apps for tasks").setItems(rows, (d, i) -> {
+            String t = TaskApps.TASKS.get(i);
+            java.util.List<String> packages = new java.util.ArrayList<>(apps.keySet()), names = new java.util.ArrayList<>(apps.values());
+            packages.add(0, "");
+            names.add(0, "Automatic");
+            choose(t, names.toArray(new String[0]), Math.max(0, packages.indexOf(chosen.getOrDefault(t, ""))), k -> {
+                if (k == 0) Prefs.of(this).edit().remove("app_" + t).apply(); else Prefs.of(this).edit().putString("app_" + t, packages.get(k)).apply();
+                main.post(this::taskApps);
+            });
+        }).setNegativeButton("Close", null).show();
     }
 
     private void allowed() {
@@ -412,6 +511,13 @@ public class PageActivity extends Activity {
 
     private int missing() { return (AlwaysService.on(this) ? 0 : 1) + (battery() ? 0 : 1) + (Files.access() ? 0 : 1) + (Schedules.canNotify(this) ? 0 : 1) + (Schedules.exact(this) ? 0 : 1); }
 
+    /** Permissions for actions in one step that are off. The app works without them. */
+    private int extras() {
+        int n = (Notices.allowed(this) ? 0 : 1) + (Settings.System.canWrite(this) ? 0 : 1);
+        for (String p : new String[] {Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.ACCESS_FINE_LOCATION}) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) n++;
+        return n;
+    }
+
     /** Opens a system screen, or the app's own details page when this phone does not have it. */
     private void system(String action) {
         Uri me = Uri.parse("package:" + getPackageName());
@@ -430,14 +536,28 @@ public class PageActivity extends Activity {
             catch (RuntimeException e) { system(Settings.ACTION_APPLICATION_DETAILS_SETTINGS); }
         });
         step(3, Schedules.exact(this), "Exact times", "Scheduled tasks remind you on the minute.", "Allow", () -> system("android.settings.REQUEST_SCHEDULE_EXACT_ALARM"));
-        step(4, Files.access(), "Files and media", "Lets it find, open, share, move and delete your files. Deleting always needs your tap. Names of files it finds are sent to "
+        step(4, Files.access(), "Files and media", "Lets it find, open, share, move and delete your files. Deleting needs your tap, unless Safety is set to never ask. Names of files it finds are sent to "
             + Prefs.provider(this).company + ".", "Allow", () -> system(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION));
+        body.addView(ui.heading("For actions in one step"));
+        int[] no = {0};
+        permission(++no[0], "Contacts", "To call or message people by name. Only matching names go to the AI.", Manifest.permission.READ_CONTACTS);
+        permission(++no[0], "Phone calls", "Starts a call by itself. Without it, the dialler opens with the number.", Manifest.permission.CALL_PHONE);
+        permission(++no[0], "Location", "For \"where am I\" and sharing your place, only when you ask", Manifest.permission.ACCESS_FINE_LOCATION);
+        step(++no[0], Notices.allowed(this), "Read notifications", "To read and answer notifications, show what is playing, and switch do not disturb. Banking apps and one-time codes are left out.", "Allow", () -> {
+            try { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); } catch (RuntimeException e) { system(Settings.ACTION_APPLICATION_DETAILS_SETTINGS); }
+        });
+        step(++no[0], Settings.System.canWrite(this), "Brightness", "Lets it change the brightness of the screen", "Allow", () -> system(Settings.ACTION_MANAGE_WRITE_SETTINGS));
         body.addView(ui.heading("On OnePlus, Oppo, Xiaomi and similar phones"));
         LinearLayout c = ui.card();
         body.addView(c);
         c.addView(ui.text("These phones have their own limits that apps cannot see or change. Open App info, then Battery usage, and switch on \"Allow background activity\" and "
             + "\"Allow auto launch\". In the list of recent apps, open the menu on Handroid and tap Lock.", 15, ui.soft));
         c.addView(ui.button("Open App info", false, () -> system(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)), ui.wide(12));
+    }
+
+    private void permission(int n, String title, String text, String name) {
+        step(n, checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED, title, text, "Allow", () ->
+            requestPermissions(name.equals(Manifest.permission.ACCESS_FINE_LOCATION) ? new String[] {name, Manifest.permission.ACCESS_COARSE_LOCATION} : new String[] {name}, 1));
     }
 
     // ---- My voice ----
@@ -639,6 +759,16 @@ public class PageActivity extends Activity {
         }
         body.addView(ui.text(all.length() == 0 ? "Nothing scheduled. When a task is due, a notification appears and you tap it to start, because the phone must be unlocked."
             : "A notification appears when a task is due. Tap it to start.", 14, ui.soft), ui.wide(12));
+        JSONArray rules = Rules.all(this);
+        if (rules.length() > 0) body.addView(ui.heading("When something happens"));
+        for (int i = 0; i < rules.length(); i++) {
+            JSONObject o = rules.getJSONObject(i);
+            LinearLayout c = item(o.getString("task"), Rules.describe(o), null);
+            c.addView(ui.button("Delete", false, () -> sure("Delete this rule?", o.optString("task"), "Delete", () -> {
+                try { Rules.remove(this, o.getInt("id")); } catch (JSONException e) { toast("Not deleted"); }
+            })), ui.wide(10));
+        }
+        body.addView(ui.text("You can also say: when Ali messages me, open WhatsApp.", 14, ui.soft), ui.wide(8));
         body.addView(ui.button("Add a scheduled task", true, () -> edit("What should it do?", "", "Example: tell me today's weather",
             InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, t -> { if (!t.isEmpty()) when(t); })), ui.wide(16));
     }

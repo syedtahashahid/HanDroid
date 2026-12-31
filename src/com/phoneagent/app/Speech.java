@@ -29,7 +29,13 @@ final class Speech {
     }
 
     static boolean isStop(String s) { return STOP.contains(normal(s)); }
-    static boolean isBye(String s) { return BYE.contains(normal(s)); }
+    static boolean isBye(String s) {
+        String n = normal(s);
+        if (BYE.contains(n)) return true;
+        // Several polite closing phrases in a row, and nothing else.
+        String end = "you can (?:close|stop|go|rest)(?: now)?|(?:i )?(?:do not|dont|don t) need anything(?: else)?(?: now)?|(?:that is|thats|that s) (?:all|it)|good ?bye|bye|allah hafiz|khuda hafiz";
+        return n.matches(".*\\b(?:" + end + ")\\b.*") && n.replaceAll("\\b(?:" + end + "|thank you|thanks|so much|very much|okay|ok|now|shukriya|bas)\\b", "").trim().isEmpty();
+    }
     static boolean isDone(String s) { return DONE.contains(normal(s)) || isBye(s) || isStop(s); }
     static boolean isYes(String s) { return YES.contains(normal(s)); }
 

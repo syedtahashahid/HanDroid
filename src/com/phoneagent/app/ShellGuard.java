@@ -206,7 +206,7 @@ final class ShellGuard {
 
     /** Tools that act on a visible screen. Opening an app or file also brings up the panel, once the user has allowed it. */
     static boolean needsScreen(String tool) {
-        return tool != null && Set.of("tap", "tap_many", "long_press", "type_text", "swipe", "draw", "press", "point").contains(tool);
+        return tool != null && Set.of("tap", "tap_many", "long_press", "type_text", "swipe", "draw", "sketch", "undo", "gesture", "save_drawing", "press", "point", "screenshot", "read_screen").contains(tool);
     }
 
     /** Truncates command output cleanly so it fits inside a model turn. */

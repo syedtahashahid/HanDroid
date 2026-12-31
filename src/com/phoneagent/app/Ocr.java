@@ -35,6 +35,60 @@ final class Ocr {
         return dir.getParentFile();
     }
 
+    interface Line { void add(String text, android.graphics.Rect place); }
+
+    /** Every readable line in a picture with its place, for screens that name no controls. */
+    static void lines(Context c, Bitmap b, Line out) throws IOException {
+        TessBaseAPI api = new TessBaseAPI();
+        try {
+            if (!api.init(data(c).getPath(), "eng")) throw new IOException("text recognition did not start");
+            api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT);
+            // Half size is enough for buttons and much faster.
+            float k = Math.min(1f, 720f / Math.min(b.getWidth(), b.getHeight()));
+            Bitmap m = Bitmap.createScaledBitmap(b, Math.round(b.getWidth() * k), Math.round(b.getHeight() * k), true);
+            api.setImage(m);
+            if (api.getUTF8Text() == null) return;
+            com.googlecode.tesseract.android.ResultIterator i = api.getResultIterator();
+            if (i == null) return;
+            int level = TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE, n = 0;
+            i.begin();
+            do {
+                String t = i.getUTF8Text(level);
+                t = t == null ? "" : t.replaceAll("[\\s\"]+", " ").trim();
+                android.graphics.Rect r = i.getBoundingRect(level);
+                if (r == null || i.confidence(level) < 55 || !t.matches(".*[\\p{L}\\p{N}].*")) continue;
+                out.add(t, new android.graphics.Rect(Math.round(r.left / k), Math.round(r.top / k), Math.round(r.right / k), Math.round(r.bottom / k)));
+                n++;
+            } while (n < 50 && i.next(level));
+            i.delete();
+        } finally { api.recycle(); }
+    }
+
+    /** Only the text of a picture, without any remarks. */
+    static String plain(Context c, Bitmap b, String language) throws IOException {
+        TessBaseAPI api = new TessBaseAPI();
+        try {
+            if (!api.init(data(c).getPath(), language(language))) throw new IOException("text recognition did not start");
+            api.setImage(b);
+            String t = api.getUTF8Text();
+            return t == null ? "" : t.trim();
+        } finally { api.recycle(); }
+    }
+
+    static Bitmap picture(ImageDecoder.Source s) throws IOException {
+        return ImageDecoder.decodeBitmap(s, (d, info, x) -> {
+            d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+            float k = Math.min(1f, (float) SIDE / Math.max(w, h));
+            d.setTargetSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+        });
+    }
+
+    private static String language(String language) {
+        String l = language.toLowerCase(java.util.Locale.ROOT);
+        return l.startsWith("ur") ? "urd" : l.contains("both") || l.contains("+") ? "eng+urd" : "eng";
+    }
+
     static String read(Context c, File f, String language, int first, PyBox.Check check) throws IOException, InterruptedException {
         String l = language.toLowerCase(java.util.Locale.ROOT);
         l = l.startsWith("ur") ? "urd" : l.contains("both") || l.contains("+") ? "eng+urd" : "eng";

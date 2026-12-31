@@ -154,4 +154,14 @@ final class Memory {
     }
 
     void setAllowed(Set<String> s) { prefs.edit().putStringSet("always", new HashSet<>(s)).apply(); }
+
+    // ---- Recorded UI screen transitions ----
+
+    synchronized ScreenGraph screenGraph() {
+        return ScreenGraph.deserialize(prefs.getString("screen_graph", ""));
+    }
+
+    synchronized void saveScreenGraph(ScreenGraph g) {
+        prefs.edit().putString("screen_graph", g.serialize()).apply();
+    }
 }

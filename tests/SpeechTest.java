@@ -15,6 +15,8 @@ public class SpeechTest {
         ok(Speech.withoutEcho("stop", own).equals("stop"), "stop heard while speaking");
         ok(Speech.withoutEcho("Open Clock.", "").equals("Open Clock."), "nothing spoken, nothing removed");
         ok(Speech.isStop("Stop.") && Speech.isStop("رک جاؤ") && !Speech.isStop("stop the alarm"), "stop phrases");
+        ok(Speech.isBye("Thank you. You can close now. I do not need anything. Thank you so much."), "several closing phrases end the conversation");
+        ok(!Speech.isBye("Okay, you can close that. Thank you.") && !Speech.isBye("thank you") && !Speech.isBye("you can close now the door app"), "closing one thing does not end it");
         ok(Speech.isBye("Goodbye!") && !Speech.isBye("say goodbye to Ali"), "goodbye phrases");
         ok(Speech.isYes("Yes") && Speech.isYes("جی ہاں") && !Speech.isYes("yes but the other one"), "yes phrases");
         ok(Speech.language("گھڑی کھول دی", "ur-PK").equals("ur-PK") && Speech.language("Opening Clock", "ur-PK").equals("en-US"), "voice follows script");

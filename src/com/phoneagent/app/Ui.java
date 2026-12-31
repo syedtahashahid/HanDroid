@@ -60,7 +60,7 @@ final class Ui {
     }
 
     TextView heading(String s) {
-        TextView t = text(s, 14, soft);
+        TextView t = text(Urdu.of(c, s), 14, soft);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setPadding(dp(4), dp(20), dp(4), dp(8));
         t.setAccessibilityHeading(true);
@@ -69,7 +69,7 @@ final class Ui {
 
     /** A button. The main one of a group is filled with the accent colour. */
     TextView button(String s, boolean primary, Runnable go) {
-        TextView t = text(s, 15, primary ? onAccent : text);
+        TextView t = text(Urdu.of(c, s), 15, primary ? onAccent : text);
         t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(dp(44));

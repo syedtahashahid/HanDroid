@@ -1,6 +1,6 @@
 # Handroid
 
-**Version 2.4.0** (31 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
+**Version 2.7.7** (31 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
 
 An Android app that you talk to while it does tasks on your phone. You can also type a request, such as "open Clock and show my alarms". An AI model reads the screen and chooses each step; the app taps, types and swipes.
 
@@ -70,6 +70,7 @@ In a computer simulation, other people talked without a break behind the user. W
 - **Safety:** ask before every step, ask when risky (the default), or show me only. The last one draws circles and arrows and never taps.
 - **Plan first:** it shows its plan and waits for your OK.
 - **Fast:** shorter pauses between steps.
+- **Never ask** (off by default): it does everything without asking, including sending and deleting, and keeps a list of what it did. After 20 messages or calls in a day it asks again. Use it only on a spare phone.
 
 ## Chats, schedules and files
 
@@ -78,7 +79,12 @@ In a computer simulation, other people talked without a break behind the user. W
 - **Pictures** can be added to a typed task when the AI service accepts them. With NVIDIA, a model must first pass **Test with a picture**.
 - **Files and media:** it can find, open, share, copy, move and delete your files after you allow it. Deleting always needs a tap, and it never replaces a file or installs an app. It reads plain text files only.
 - **Always on:** a quiet notification with a **Talk** button keeps it ready, also after a restart. The microphone stays off until you tap, unless "Hey Handroid" is on. Set this up under **Settings → Background and access**.
-- **Drawing:** it can draw lines, curves and shapes, press and hold, drag, and repeat swipes by itself.
+- **Drawing:** say "draw a person using a laptop". It opens a notes app, plans the picture part by part, draws it, checks the result and corrects it once. It can also press and hold, drag, pinch and use several fingers.
+- **One-step actions:** alarms, timers, calendar, calls, messages, contacts, location, directions, volume, brightness, flashlight, and switches such as Bluetooth through quick settings.
+- **Clipboard:** copies text or pictures from the screen, also text inside a picture.
+- **Notifications:** reads and answers them if you allow it. Those of banking apps and any with a one-time code are left out.
+- **Rules:** "when Ali messages me, open the chat". A rule only shows a notification; you tap it to start.
+- **Games:** it can play slow games. Each move takes about 3 to 15 seconds.
 - **Statistics** show the speed and size of AI replies.
 
 ## Memory
@@ -89,13 +95,16 @@ In a computer simulation, other people talked without a break behind the user. W
 
 ## AI services
 
-| Service | Models | Status |
+| Service | Used for | Status |
 |---|---|---|
-| NVIDIA (free trial) | `inkling-2-small`, `nemotron-3.5-super-vl-120b-a12b`, `qwen4-35b-a3b`, `step-5-preview` | Works in text-only mode with the first two. Screenshots failed when last tested. |
-| Google Gemini (free tier) | `gemini-3.8-flash` | Opened an app with screenshots on, but slowly |
-| DeepSeek (paid) | `deepseek-flash` | Not tested |
+| NVIDIA (free trial) | Main service, text only | Works. Its picture models failed when last tested |
+| Groq (free) | Backup when the main service is busy | Works. Small limit per minute |
+| Cloudflare (free) | Backup, and understanding pictures | Works |
+| OpenRouter (free models) | Pictures of games; text backup only if you switch it on | Works. 50 requests a day |
+| Google Gemini (free tier) | Can be the main service | Opened an app with screenshots on, but slowly |
+| DeepSeek (paid) | Can be the main service | Not tested |
 
-Last tested 30 December 2026 on one phone (OnePlus, Android 16). If an NVIDIA model fails or stays silent for 4 seconds, the next is asked too. **Settings → Test the models** checks which ones work now.
+Last tested 30 and 31 December 2026 on one phone (OnePlus, Android 16). Backup services are optional: add their keys under **Settings → Backup services**. The app counts their use and stops a little before each free limit. **Settings → Test the models** checks which models work now.
 
 ## Safety
 
@@ -109,6 +118,9 @@ These rules reduce risk. They do not guarantee safety, and text on screen could 
 
 ## Privacy
 
+- If you add keys for backup services, a request can go to any of them when the main one is busy, with the same information.
+- Contacts, notifications, clipboard text and your location are sent to the AI service only when a request uses them.
+- With pictures on, screens without readable names are sent to a picture AI. Password, banking and hidden screens are never captured, and the status bar is blacked out. OpenRouter gets pictures of games only, because its free models may train on them.
 - While a task runs, on-screen text, your app names, names of files you ask about, text files you let it read, your saved preferences, recent messages of the open chat and matching remembered tasks are sent to the AI service you chose, along with screenshots if switched on. Free services may use this data; check their terms.
 - API keys are stored on the phone, encrypted with the Android Keystore, and sent only to the matching service.
 - In voice mode the phone's speech service may send your voice to its provider, such as Google. With a voice sample, speech is processed on the phone, except with the setting **Urdu letters**.
@@ -161,7 +173,7 @@ adb shell setprop log.tag.PhoneAgentNoEcho DEBUG   # echo filter off, to test wi
 
 ## Overview
 
-Plain Java, about 7,000 lines, one package, screens built in code. The only library is sherpa-onnx. Minimum Android 11 (API 30), target API 34. The package is still `com.phoneagent.app`, the app's first name. Do not change it: Android would treat it as a different app and the user's data would be left behind.
+Plain Java, about 13,000 lines, one package, screens built in code. The only library is sherpa-onnx. Minimum Android 11 (API 30), target API 34. The package is still `com.phoneagent.app`, the app's first name. Do not change it: Android would treat it as a different app and the user's data would be left behind.
 
 ```text
  MainActivity / tile / notification / "Hey Handroid" (WakeWord)
@@ -210,7 +222,9 @@ Defined in `AgentLoop.tools()`, performed in `AgentLoop.act()`.
 |---|---|---|
 | `tap`, `long_press`, `swipe`, `press` | Basic touches and system buttons | Risky ones ask |
 | `tap_many` | Presses several named buttons quickly, for calculators | All must be on one screen |
+| `sketch` | A whole picture, planned and drawn part by part | |
 | `draw` | Lines, shapes, hold and drag | |
+| `phone` | One-step actions: alarms, calls, messages, switches and more | Calls and notification replies ask; an SMS is only filled in, not sent |
 | `type_text` | Replaces the text of a field | Never in password fields |
 | `open_app` | Opens an app by name | Asks the first time |
 | `wait` | Waits 1–10 seconds | |
@@ -223,6 +237,8 @@ Defined in `AgentLoop.tools()`, performed in `AgentLoop.act()`.
 | `update_todo`, `propose_plan` | To-do list, and the plan to approve | |
 | `schedule_task` | Saves a task for later | Always asks |
 | `go_quiet`, `finish` | Ends listening, or the task | |
+
+These are the main ones. Only the groups that fit a request are sent to the AI (`Kit.java`); `more_tools` fetches the rest.
 
 `ACTING` lists the tools that are blocked in show-me mode.
 
@@ -274,6 +290,11 @@ With a voice sample the sound takes this path:
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Staying alive with the screen off |
 | `SCHEDULE_EXACT_ALARM` | Reminders on the minute |
 | `MANAGE_EXTERNAL_STORAGE` | Files and media |
+| `READ_CONTACTS`, `CALL_PHONE` | Finding a contact, calling |
+| `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION` | "Where am I" and directions |
+| `WRITE_SETTINGS`, `ACCESS_NOTIFICATION_POLICY` | Brightness, rotation, do not disturb |
+| `ACCESS_WIFI_STATE`, `NFC`, `SET_ALARM` | Reading the state of switches, setting alarms |
+| Notification access (optional) | Reading and answering notifications |
 
 Google Play has strict rules for accessibility, all-files access and battery exemptions. Check them before trying to publish there.
 
@@ -304,14 +325,21 @@ All in `src/com/phoneagent/app/`.
 | **The agent** | |
 | `AgentLoop.java` | Task loop, AI instructions, tools and questions |
 | `AgentService.java` | Reads the screen and performs gestures |
-| `Gate.java` | Safety rules |
+| `Gate.java`, `NoAsk.java`, `Deeds.java` | Safety rules; never-ask mode, its limit and its list |
+| `Kit.java` | The AI's rules and tools, in groups |
+| `PhoneTools.java`, `PeekActivity.java`, `Pick.java` | One-step phone actions, clipboard, one-time codes |
+| `Sketch.java` | Planned drawings |
+| `Eyes.java`, `Blobs.java` | Understanding screens without names, and games |
+| `TaskApps.java`, `ScreenGraph.java` | Which app fits a task; learned screen changes |
+| `Notices.java`, `Rules.java` | Notifications, and "when this happens, do that" |
 | `Strokes.java`, `Keys.java` | Drawing and fast button presses |
 | `Files.java`, `FileNames.java` | Files and media |
 | `Memory.java`, `Recall.java` | Learned tasks, preferences, app choices |
 | **AI services** | |
 | `ModelApi.java`, `StreamReply.java` | Requests, model race, streamed replies |
 | `Provider.java`, `ModelTest.java` | Services and models, and the model check |
-| `KeyStoreBox.java` | Encrypted key storage |
+| `Limits.java`, `Quota.java` | Staying inside the free limits |
+| `KeyStoreBox.java`, `KeyFile.java` | Encrypted key storage |
 | **Voice** | |
 | `Voice.java`, `Speech.java` | Listening, speaking, echo filter, meaning of short phrases |
 | `Ear.java`, `VoiceGate.java`, `Clip.java` | Listening to one person only |
@@ -335,10 +363,11 @@ All in `src/com/phoneagent/app/`.
 | `Overlay.java`, `Ui.java` | Floating panel and drawings; colours and shared parts |
 | `Chat.java`, `Chats.java` | The open chat and saved chats |
 | `Prefs.java`, `Stats.java` | Settings and statistics |
+| `Urdu.java` | Menus in Urdu |
 
 ## Tests
 
-`build.sh` runs 144 checks in `tests/`, or fewer without `JSON_JAR`. They are plain Java programs: each prints `pass` or `FAIL` and ends with an error if one failed.
+`build.sh` runs 374 checks in `tests/`, or fewer without `JSON_JAR`. They are plain Java programs: each prints `pass` or `FAIL` and ends with an error if one failed.
 
 | Test | Covers |
 |---|---|
@@ -348,6 +377,8 @@ All in `src/com/phoneagent/app/`.
 | `RecallTest`, `TimesTest` | Matching requests; due times |
 | `HandTest`, `FileNamesTest` | Drawing and keys; folders and file kinds |
 | `UnpackTest` | Unpacking downloads |
+| `KitTest` | Tool groups, free limits, codes, never-ask mode |
+| `DrawTest`, `SketchTest`, `BlobsTest` | Drawings and finding things in pictures |
 | `StreamTest`, `ChatsTest` | Streamed replies; saved chats |
 
 They do not cover screens, gestures, real microphones or AI replies. Test those on a phone.
@@ -356,7 +387,7 @@ They do not cover screens, gestures, real microphones or AI replies. Test those 
 
 - **New AI service:** add it at the end of `Provider`, with a rule in `accepts()`, and extend `GateTest`. It must offer an OpenAI-style `/chat/completions` address with tools.
 - **New or replaced model:** change the list in `Provider`, then run **Test the models**. The first two take turns as the main model; later ones are for emergencies.
-- **New tool:** define it in `tools()`, perform it in `act()`, add it to `ACTING` if it changes anything, and give it a safety check.
+- **New tool:** define it in `tools()`, perform it in `act()`, put it in a group in `Kit`, add it to `ACTING` if it changes anything, and give it a safety check.
 - **New setting:** add it to `Prefs`, show it in `PageActivity.settings()`, and pass it through `Options` if the loop needs it.
 - **New language:** add it at the end of `Prefs.LANGUAGES`, check `Ear.pack()`, and add its risky words to `Gate`.
 - **New page:** add a title and a case in `PageActivity`, and open it with `open("name")`.
@@ -378,7 +409,12 @@ These passed the automatic checks where possible but have not been tried on a ph
 - Files and media
 - Coming back after a phone restart
 - "Hey Handroid" with a real voice, and its battery use
-- Drawing, repeated swipes and fast calculator presses
+- Repeated swipes and fast calculator presses
+- Bluetooth and Wi-Fi switches, alarms, calendar, calls, messages, location
+- Reading and answering notifications, and rules
+- Copying pictures and text from pictures, and sharing several files
+- Colouring the parts of a planned drawing
+- The Urdu menus have not been checked by a reader of Urdu
 - The mixed Urdu and English download and recogniser
 - "Urdu letters" with a voice sample
 - Scheduled task notifications, and asking before every step
@@ -396,6 +432,10 @@ These passed the automatic checks where possible but have not been tried on a ph
 
 | Version | Changes |
 |---|---|
+| 2.7.7 | Pictures are planned part by part, checked and corrected. Drawings are saved or shared only when you ask |
+| 2.7.0 to 2.7.4 | Backup AI services (Groq, Cloudflare, OpenRouter) within their free limits. One-step phone actions, quick settings switches, clipboard, notifications, rules, Urdu menus. Smaller, faster requests. Games: notices taps that do nothing |
+| 2.6.0 | Copies text out of pictures. Plays slow games |
+| 2.5.0 | Faster steps, optional never-ask mode, better drawing with undo, gestures with several fingers |
 | 2.4.0 | New logo, HANDROID lettering and colours. Opening the app starts listening. A small floating logo stays at the edge of the screen, and grows into a small bar while Handroid talks or works. Uses less power when idle. Files appear as cards that open in your own apps |
 | 2.3.0 | Every document is opened again and checked before a task counts as done. Handroid asks after repeated failures. Templates for invoices, quotations, letters, CVs and reports. Reads PDF, Office files, photos and scans (English and Urdu, on the phone). Web search without a browser |
 | 2.2.0 | Python 3.13 inside the app, with numpy, pandas, matplotlib, openpyxl, python-docx, python-pptx, pypdf, fpdf2 and Pillow (`run_python`). Scripts run in Android's isolated process: no internet, and only the files of the task. Talking stays in the chat until another app is needed |
