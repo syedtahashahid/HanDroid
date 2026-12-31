@@ -169,6 +169,7 @@ public class AgentService extends AccessibilityService {
     boolean running() { AgentLoop l = loop; return l != null && l.isAlive(); }
 
     synchronized boolean startTask(AgentLoop.Options options) {
+        settingsShown = false;
         if (running()) return false;
         reload();
         awake(true);
@@ -209,6 +210,9 @@ public class AgentService extends AccessibilityService {
     }
 
     /** True for apps the agent must never operate. */
+    /** The agent opened a settings page itself in this task, so it may read it. Touching settings stays refused. */
+    volatile boolean settingsShown;
+
     boolean offLimits(String pkg) { return Gate.blockedPackage(pkg) || never.contains(pkg) || money(pkg); }
 
     /** Apps the user has said the agent may not open. */
@@ -286,7 +290,8 @@ public class AgentService extends AccessibilityService {
             if (root == null) continue;
             String pkg = String.valueOf(root.getPackageName());
             if (money(pkg)) { s.hasMoneyApp = true; continue; }
-            if (Gate.blockedPackage(pkg) || never.contains(pkg)) { s.hidden = true; continue; }
+            if (Gate.readable(pkg) && settingsShown && !never.contains(pkg)) s.text.append("(Android settings, to look at only: nothing here can be tapped. For another page use phone open_settings, for switches phone switch_on or switch_off.)\n");
+            else if (Gate.blockedPackage(pkg) || never.contains(pkg)) { s.hidden = true; continue; }
             // Keyboard keys and the status bar would only add clutter.
             if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) { s.text.append("(keyboard is open)\n"); continue; }
             if (w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM && !w.isActive()) continue;

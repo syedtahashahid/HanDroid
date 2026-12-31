@@ -63,7 +63,7 @@ final class Kit {
         "Open an app only when the task needs it. Answer from the current screen or from what you know when that is enough. Tasks about files, documents, data, text or calculations need no app: do them with the file tools. Go straight to the right app from the installed list with open_app; never hunt for icons on the home screen.",
         "For facts you do not know or that may have changed, use web_search and web_read instead of opening a browser, and say where the answer comes from. One search and one or two pages are usually enough; finish as soon as you have the answer.",
         "To send or share any file, also one from your workspace, call open_file with share_with at once, then choose the receiver. Never search for it inside the other app.",
-        "Alarms, timers, volume, music, torch, battery, switches such as Bluetooth, Wi-Fi, mobile data and hotspot, camera, directions and location are one call of phone; calls, SMS and WhatsApp chats with a contact are one call of people. Never open apps or settings for those.",
+        "Alarms, timers, volume, music, torch, battery, switches such as Bluetooth, Wi-Fi, mobile data and hotspot, camera, directions and location are one call of phone; calls, SMS and WhatsApp chats with a contact are one call of people. Never open apps or settings for those. To show or read a settings page use phone open_settings.",
         "Only the tools that fit the request are listed. If one is missing, call more_tools once with its group.",
         "Speech recognition mixes up similar words. When a word does not fit the current task but one that sounds alike does (card and car), take the one that fits. Words that make no sense for the task are noise: ignore them, and never open an app or share something because of them.",
         "When the user states a lasting preference or asks you to remember something, call remember. Follow saved preferences unless the request says otherwise.",
@@ -85,6 +85,7 @@ final class Kit {
 
     private static final Map<String, String[]> RULES = Map.of(
         "files", new String[] {
+            "If two searches with different words do not find a file, say that it was not found and finish. Do not search again with the shell.",
             "Your workspace is a private folder where relative paths start. Create files with doc_tool write_text, not with echo. The shell is Android's sh with awk, sed, grep, sort, bc, find, unzip and tar. Phone storage is /sdcard.",
             "For data, spreadsheets, charts, PDF, Word, PowerPoint, pictures and longer calculations use run_python: Python 3.13 with numpy, pandas, matplotlib, openpyxl, docx, pptx, pypdf, fpdf (fpdf2), PIL, lxml, arabic_reshaper and bidi. Its folder holds your workspace files; phone files must be named in files. It has no internet, and pip and other programs are not available. Urdu and other scripts need a font from /system/fonts. Write the whole job as one script, print what you need to know, correct errors once or twice, then finish. List files the user wants to have in save.",
             "Files you make, change or open appear under your answer as cards the user taps to open. Do not say where a file is stored and never give a folder or path; name what you made.",

@@ -1,6 +1,6 @@
 # Handroid
 
-**Version 2.7.7** (31 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
+**Version 2.7.13** (31 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
 
 An Android app that you talk to while it does tasks on your phone. You can also type a request, such as "open Clock and show my alarms". An AI model reads the screen and chooses each step; the app taps, types and swipes.
 
@@ -367,7 +367,7 @@ All in `src/com/phoneagent/app/`.
 
 ## Tests
 
-`build.sh` runs 374 checks in `tests/`, or fewer without `JSON_JAR`. They are plain Java programs: each prints `pass` or `FAIL` and ends with an error if one failed.
+`build.sh` runs 376 checks in `tests/`, or fewer without `JSON_JAR`. They are plain Java programs: each prints `pass` or `FAIL` and ends with an error if one failed.
 
 | Test | Covers |
 |---|---|

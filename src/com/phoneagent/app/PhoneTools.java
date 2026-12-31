@@ -51,8 +51,17 @@ final class PhoneTools {
 
     PhoneTools(AgentLoop l, AgentService s) { loop = l; service = s; }
 
+    /** Settings pages the agent may show and read. Pages with accounts, passwords, permissions or resets are left out. */
+    static final Map<String, String> PAGES = new LinkedHashMap<>();
+    static {
+        String p = "android.settings.";
+        PAGES.put("main", p + "SETTINGS"); PAGES.put("display", p + "DISPLAY_SETTINGS"); PAGES.put("bluetooth", p + "BLUETOOTH_SETTINGS"); PAGES.put("wifi", p + "WIFI_SETTINGS");
+        PAGES.put("sound", p + "SOUND_SETTINGS"); PAGES.put("battery", "android.intent.action.POWER_USAGE_SUMMARY"); PAGES.put("storage", p + "INTERNAL_STORAGE_SETTINGS");
+        PAGES.put("about", p + "DEVICE_INFO_SETTINGS"); PAGES.put("date", p + "DATE_SETTINGS"); PAGES.put("language", p + "LOCALE_SETTINGS"); PAGES.put("location", p + "LOCATION_SOURCE_SETTINGS");
+    }
+
     static final List<String> PHONE = List.of("alarm", "timer", "show_alarms", "calendar_event", "volume", "mute", "unmute", "play", "pause", "next", "previous", "now_playing", "torch_on", "torch_off",
-        "brightness", "do_not_disturb_on", "do_not_disturb_off", "battery", "lock", "split_screen", "switch_on", "switch_off", "photo", "video", "scan_qr", "where_am_i", "directions");
+        "brightness", "do_not_disturb_on", "do_not_disturb_off", "battery", "open_settings", "previous_app", "lock", "split_screen", "switch_on", "switch_off", "photo", "video", "scan_qr", "where_am_i", "directions");
 
     private static String need(String what) { return "Not done: there is no permission for " + what + " yet. Tell the user to switch it on in Handroid under Settings, Background and access."; }
     private boolean has(String permission) { return service.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED; }
@@ -68,6 +77,25 @@ final class PhoneTools {
         if (!start(i)) return false;
         loop.opened = true;
         return true;
+    }
+
+    /** In the list of recent apps, the large card next to Handroid's own. The newest card is on the right. */
+    private AccessibilityNodeInfo lastUsed(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo best = null;
+        int right = -1, tall = service.getResources().getDisplayMetrics().heightPixels * 2 / 5;
+        java.util.ArrayDeque<AccessibilityNodeInfo> all = new java.util.ArrayDeque<>();
+        if (root != null) all.add(root);
+        for (int n = 0; !all.isEmpty() && n < 600; n++) {
+            AccessibilityNodeInfo x = all.poll();
+            for (int i = 0; i < x.getChildCount(); i++) if (x.getChild(i) != null) all.add(x.getChild(i));
+            String name = x.getContentDescription() == null ? "" : x.getContentDescription().toString().trim();
+            android.graphics.Rect r = new android.graphics.Rect();
+            x.getBoundsInScreen(r);
+            if (!x.isClickable() || name.isEmpty() || name.equalsIgnoreCase("Handroid") || Gate.moneyApp(name) || r.height() < tall || r.right <= right) continue;
+            best = x;
+            right = r.right;
+        }
+        return best;
     }
 
     // ---- phone ----
@@ -158,6 +186,32 @@ final class PhoneTools {
             case "battery": {
                 BatteryManager m = service.getSystemService(BatteryManager.class);
                 return "The battery is at " + m.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) + "%" + (m.isCharging() ? " and charging" : "");
+            }
+            case "open_settings": {
+                String page = a.optString("page", "main"), action = PAGES.get(page);
+                if (action == null) return "Not done: there is no page " + page + ". Pages: " + String.join(", ", PAGES.keySet());
+                service.settingsShown = true;
+                // Without clearing, Android would bring back whatever settings page was open before.
+                if (!show(new Intent(action).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))) { service.settingsShown = false; return "Not done: this phone has no such page"; }
+                return "Opened the settings page " + page + ". It can be read, not tapped.";
+            }
+            case "previous_app": {
+                loop.activateWidget(false);
+                String before = service.front();
+                if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)) return "Not done: Android did not open the recent apps";
+                AccessibilityNodeInfo card = null;
+                // The list slides in; the panel of this app can be the active window, so every window is searched.
+                for (int i = 0; i < 8 && card == null; i++) {
+                    Thread.sleep(400);
+                    if (i > 0) for (android.view.accessibility.AccessibilityWindowInfo w : service.getWindows()) if (card == null) card = lastUsed(w.getRoot());
+                }
+                if (card == null || !card.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+                    return "Not done: the list of recent apps shows no other app that may be used";
+                }
+                Thread.sleep(1200);
+                loop.opened = true;
+                return service.front().equals(before) ? "Not done: no other app was used before" : "Opened the app used before: " + service.appName(service.front());
             }
             case "lock": return service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) ? "The phone is locked. Finish now." : "Not done: Android did not lock the phone";
             case "split_screen": return service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN) ? "Pressed split screen" : "Not done: this app or phone does not offer split screen";

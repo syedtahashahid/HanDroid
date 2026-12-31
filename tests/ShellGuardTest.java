@@ -8,6 +8,7 @@ public class ShellGuardTest {
         ok(ShellGuard.blocked("echo hello") == null, "safe echo allowed");
         ok(ShellGuard.blocked("ls -la && cat notes.txt") == null, "safe ls/cat allowed");
         ok(ShellGuard.blocked("python3 script.py") == null, "python script allowed");
+        ok(ShellGuard.blocked("pm install -r /sdcard/Download/x.apk") != null && ShellGuard.blocked("cd /sdcard; cmd package install x.apk") != null, "apps are never installed from the shell");
         ok(ShellGuard.blocked("") != null, "empty command blocked");
         ok(ShellGuard.blocked("su -c id") != null, "su blocked");
         ok(ShellGuard.blocked("reboot") != null, "reboot blocked");

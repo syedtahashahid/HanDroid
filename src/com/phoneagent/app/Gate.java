@@ -55,6 +55,9 @@ final class Gate {
             || p.contains("permissioncontroller") || p.contains("securitycenter");
     }
 
+    /** Android's own settings may be read after the agent opened a harmless page. Installers and permission screens never. */
+    static boolean readable(String pkg) { return "com.android.settings".equals(pkg) || "com.oplus.wirelesssettings".equals(pkg); }
+
     private static final Pattern MONEY = Pattern.compile("bank|hbl|ubl digital|meezan|alfalah|nayapay|sadapay|jazzcash|mobilinkcustomer"
         + "|easypaisa|telenor\\.phoenix|epay|paypal|payoneer|transferwise|wallet|binance|coinbase|crypto|finshell|upaisa|zindigi");
 

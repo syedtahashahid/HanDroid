@@ -15,7 +15,7 @@ final class ShellGuard {
     static final int MAX_TIMEOUT_S = 120;
 
     private static final Pattern BLOCKED = Pattern.compile(
-        "(^|[;&|`(]\\s*)(su|sudo|reboot|shutdown|poweroff|halt|mkfs(\\.\\w+)?|fdisk|parted|format|mount|umount|insmod|rmmod|modprobe|setenforce|iptables|pm\\s+uninstall|am\\s+force-stop)\\b"
+        "(^|[;&|`(]\\s*)(su|sudo|reboot|shutdown|poweroff|halt|mkfs(\\.\\w+)?|fdisk|parted|format|mount|umount|insmod|rmmod|modprobe|setenforce|iptables|pm\\s+(un)?install\\S*|cmd\\s+package\\s+(un)?install\\S*|am\\s+force-stop)\\b"
         + "|rm\\s+-[a-zA-Z]*r[a-zA-Z]*f?\\s+(/|/system|/data|/sdcard/?\\s*$|\\*)"
         + "|dd\\s+.*of=/dev/"
         + "|:[(][)][{]:\\|:&[}];:"

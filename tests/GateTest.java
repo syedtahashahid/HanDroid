@@ -36,6 +36,7 @@ public class GateTest {
             ok(Gate.risk(w, "", false) != null, "asks: " + w);
         for (String w : new String[] {"Calendar", "Search", "Postcard", "Alarm", "Silent mode", "Notebook", "Sharepoint"})
             ok(Gate.risk(w, "", false) == null, "proceeds: " + w);
+        ok(Gate.readable("com.android.settings") && !Gate.readable("com.android.packageinstaller") && !Gate.readable("com.google.android.permissioncontroller"), "only plain settings may be read");
         ok(Gate.blockedPackage("com.oplus.wirelesssettings"), "OnePlus settings blocked");
         ok(Gate.risk("Alarm", "Open the tab in order to see alarms", false) == null, "'in order to' is not an order");
         boolean threw = false;
