@@ -116,15 +116,17 @@ final class Files {
     }
 
     /** A copy in Download/Handroid, because other apps cannot open files in the workspace. Never replaces a file. */
-    static File publish(File f) throws IOException {
-        File dir = new File(root(), "Download/Handroid");
+    static File publish(File f) throws IOException { return publish(f, new File(root(), "Download/Handroid"), java.util.Set.of()); }
+
+    /** The same in another folder. Only files in "mine", made for the same task, are replaced by a newer version. */
+    static File publish(File f, File dir, java.util.Set<String> mine) throws IOException {
         dir.mkdirs();
         String name = f.getName(), end = FileNames.ending(name), base = end.isEmpty() ? name : name.substring(0, name.length() - end.length() - 1);
         for (int i = 0; ; i++) {
             File to = new File(dir, i == 0 ? name : base + " (" + i + ")" + (end.isEmpty() ? "" : "." + end));
             if (to.isFile() && to.length() == f.length() && java.util.Arrays.equals(java.nio.file.Files.readAllBytes(to.toPath()), java.nio.file.Files.readAllBytes(f.toPath()))) return to;
-            if (to.exists()) continue;
-            java.nio.file.Files.copy(f.toPath(), to.toPath());
+            if (to.exists() && !mine.contains(to.getPath())) continue;
+            java.nio.file.Files.copy(f.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             return to;
         }
     }

@@ -52,5 +52,22 @@ final class FileNames {
         return rest.equals("Android") || rest.startsWith("Android/") && !rest.startsWith("Android/media/") ? null : f;
     }
 
+    private static final java.util.regex.Pattern MKDIR = java.util.regex.Pattern.compile("mkdir\\s+(?:-\\w+\\s+)*[\"']?(?:/sdcard|/storage/emulated/0)/([^\"';&|\\n]+?)/?[\"']?\\s*(?:[;&|\\n]|$)");
+    private static final java.util.regex.Pattern NAMED = java.util.regex.Pattern.compile("\\b(Download|Documents|Pictures|Music|Movies|DCIM)s?/([\\w-]+(?:/[\\w-]+)*)", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** The phone folder a shell command makes, below the phone's storage, or "". */
+    static String made(String command) {
+        java.util.regex.Matcher m = MKDIR.matcher(command);
+        return m.find() ? m.group(1) : "";
+    }
+
+    /** A folder such as Download/Trip in the user's words, or "". */
+    static String named(String words) {
+        java.util.regex.Matcher m = NAMED.matcher(words);
+        String last = "";
+        while (m.find()) last = m.group(1).substring(0, 1).toUpperCase(Locale.ROOT) + m.group(1).substring(1) + "/" + m.group(2);
+        return last;
+    }
+
     static String size(long b) { return b < 1000 ? b + " B" : b < 1000000 ? b / 1000 + " KB" : b < 1000000000 ? b / 1000000 + " MB" : String.format(Locale.ROOT, "%.1f GB", b / 1e9); }
 }

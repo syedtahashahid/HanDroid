@@ -505,6 +505,9 @@ final class AgentLoop extends Thread {
         broken.clear();
         stuck.reset();
         warned = 0;
+        tries = 0;
+        folder = "";
+        wentBack = false;
         list = new JSONArray();
         if (!o.voice) userWords.append(request).append('\n');
         overlay.clearSteps();
@@ -662,7 +665,9 @@ final class AgentLoop extends Thread {
                         String beforeSig = (widgetActive && !screen.hasPassword && !screen.hasMoneyApp && !screen.hidden) ? ScreenGraph.signature(screen.pkg, screen.labels) : "";
                         long actStart = SystemClock.uptimeMillis();
                         String stop = stuck.stop(f.getString("name"));
-                        result = stop != null ? stop : repeated(f.getString("name"), args, screen) ? "Refused: you already did exactly this twice on this same screen and it "
+                        boolean again = stop == null && repeated(f.getString("name"), args, screen);
+                        if (again) stuck.again();
+                        result = stop != null ? stop : again ? "Refused: you already did exactly this twice on this same screen and it "
                             + "did not help. Use open_app, a different control, ask the user, or finish." : act(f.getString("name"), args, screen);
                         // A drawing does not show in the names on the screen, so what was tried before may be right again now.
                         if (Set.of("draw", "sketch", "undo", "gesture").contains(f.getString("name")) && !Stuck.failed(f.getString("name"), result) && !result.startsWith("Refused")) tried.clear();
@@ -779,6 +784,12 @@ final class AgentLoop extends Thread {
         }
     }
 
+    private static int ticked(JSONArray l) {
+        int n = 0;
+        for (int i = 0; i < l.length(); i++) if (l.optJSONObject(i).optString("status").equals("done")) n++;
+        return n;
+    }
+
     /** Shows the AI's list of parts. An empty list hides it. */
     private String todo(JSONArray items) throws JSONException {
         JSONArray clean = new JSONArray();
@@ -788,6 +799,7 @@ final class AgentLoop extends Thread {
             clean.put(new JSONObject().put("text", o.getString("text").replaceAll("\\s+", " ").trim())
                 .put("status", s.equals("done") || s.equals("doing") ? s : "pending"));
         }
+        if (ticked(clean) > ticked(list)) stuck.progress();
         list = clean;
         listAge = 0;
         Chat.todo(clean);
@@ -973,7 +985,7 @@ final class AgentLoop extends Thread {
             if (!hint.isEmpty()) t += "\n" + hint + "\n";
         }
         if (s.hasMoneyApp) t += "\nA banking or payment app is open. It is off limits: go home or finish.";
-        else if (s.hidden) t += "\nA settings, permission or install screen, or an app the user excluded, is open. It is off limits and was not read. Use hand_over, go home or finish.";
+        else if (s.hidden) t += "\nA settings, permission or install screen, or an app the user excluded, is open. It is off limits and was not read. Use hand_over, go home or finish. If it appeared when you opened an app, Android may be asking whether Handroid may open it: use hand_over and tell the user to choose always allow.";
         else if (s.hasPassword) t += "\nA password field is visible, so no screenshot was taken. Use hand_over for it.";
         else if (s.jpeg != null) t += "\nThis screen names few of its controls, so a screenshot is attached.";
         else if (s.seen) t += "\nPositions come from a screenshot. Use them as x,y.";
@@ -1055,6 +1067,9 @@ final class AgentLoop extends Thread {
         java.io.File dst = null;
         if (writes) {
             String to = create ? a.getString("path") : out;
+            java.io.File t = wantedFolder();
+            // "Trip/list.csv" means the folder Trip on the phone, not one inside the workspace.
+            if (t != null && to.startsWith(t.getName() + "/")) to = to.substring(t.getName().length() + 1);
             dst = to.isEmpty() ? src : WorkspacePack.file(service, to);
             if (dst == null) {
                 if (!Files.access()) return Files.NO_ACCESS;
@@ -1065,7 +1080,13 @@ final class AgentLoop extends Thread {
         }
         check();
         switch (op) {
-            case "write_text": return DocTools.writeText(dst, a.getString("content"));
+            case "write_text": {
+                String wrote = DocTools.writeText(dst, a.getString("content"));
+                if (wantedFolder() == null || !inWorkspace(dst) || !dst.isFile()) return wrote;
+                java.io.File g = publish(dst);
+                made.add(g.getPath());
+                return wrote + "\nAlso saved for the user in the folder " + g.getParentFile().getName() + ". In Python read it as " + dst.getName();
+            }
             case "csv_summary": return DocTools.csvSummary(src, a.optInt("max_rows", 5));
             case "csv_filter": return DocTools.csvFilter(src, a.optString("query"), dst);
             case "text_replace": return DocTools.textReplace(src, a.optString("find"), a.optString("replace"), dst);
@@ -1141,9 +1162,9 @@ final class AgentLoop extends Thread {
             if (f == null || !f.isFile()) b.append("\nNot saved, no such file: ").append(save.getString(i));
             else if (!Files.access()) { b.append("\nNot saved to the phone. ").append(Files.NO_ACCESS); break; }
             else {
-                java.io.File g = Files.publish(f);
+                java.io.File g = publish(f);
                 made.add(g.getPath());
-                b.append("\nSaved for the user, who gets a card to open it: ").append(g.getName());
+                b.append("\nSaved for the user, who gets a card to open it: ").append(g.getName()).append(g.getParentFile().getName().equals("Handroid") ? "" : " in the folder " + g.getParentFile().getName());
             }
         }
         return b.toString();
@@ -1151,7 +1172,30 @@ final class AgentLoop extends Thread {
 
     /** Files made for this request that could not be opened again, or are empty. */
     private final Set<String> broken = new java.util.TreeSet<>();
-    private int warned;
+    private int warned, tries;
+    /** The app used before was already opened for this request. */
+    private boolean wentBack;
+
+    /** The phone folder this task made, such as Download/Trip, or "". */
+    private String folder = "";
+    /** Copies made for this conversation, which a newer version may replace. */
+    private final Set<String> copies = new java.util.HashSet<>();
+
+    /** The folder the user wants the files in: one this task made, or an existing one the user named. Null for the usual one. */
+    private java.io.File wantedFolder() throws IOException {
+        if (!Files.access()) return null;
+        String name = !folder.isEmpty() ? folder : FileNames.named(userWords + "\n" + o.task);
+        if (name.isEmpty()) return null;
+        java.io.File f;
+        try { f = Files.at(name); } catch (IllegalArgumentException e) { return null; }
+        return f.isDirectory() ? f : null;
+    }
+
+    private java.io.File publish(java.io.File f) throws IOException {
+        java.io.File dir = wantedFolder(), g = dir == null ? Files.publish(f) : Files.publish(f, dir, copies);
+        if (dir != null) copies.add(g.getPath());
+        return g;
+    }
     private final Stuck stuck = new Stuck();
     private final Web web = new Web();
 
@@ -1278,6 +1322,7 @@ final class AgentLoop extends Thread {
             return "Refused: the shop opened over the game. Press back and go on playing.";
         if (Kit.group(name) != null) need(Set.of(Kit.group(name)));
         String why = a.optString("reason");
+        if (!Set.of("finish", "more_tools", "update_todo").contains(name)) tries++;
         if (o.teach() && ACTING.contains(name)) return "Refused: show-me mode is on. Use point.";
         if (!planOk && (ACTING.contains(name) || name.equals("open_app"))) return "Refused: show your plan with propose_plan first.";
         if (!widgetActive && ShellGuard.needsScreen(name)) {
@@ -1321,10 +1366,12 @@ final class AgentLoop extends Thread {
             case "press": return press(a.getString("button"), why, a.optBoolean("risky"));
             case "open_app": {
                 String app = a.getString("name");
+                if (!wentBack && Kit.lastApp(o.voice ? userWords.substring(Math.max(0, userWords.length() - 200)) : o.task, app)) { wentBack = true; return phone.phone(new JSONObject().put("action", "previous_app")); }
                 ResolveInfo found = service.findApp(app);
                 if (found == null && app.toLowerCase(Locale.ROOT).matches("(android |system |phone )?settings( app)?")) return phone.phone(new JSONObject().put("action", "open_settings").put("page", "main"));
                 if (found == null) return "No allowed app matches \"" + app + "\"";
                 String pkg = found.activityInfo.packageName, label = service.appName(pkg);
+                if (Gate.unasked(pkg, userWords + "\n" + o.task)) return "Refused: the user did not speak of " + label + ". Files of this task are on the phone or in your workspace. If something is missing, make it again or say so.";
                 if (!approved.contains(pkg) && !mayUse("Open and use " + label + "?\n\nIts text will be read and sent to " + o.provider.company + ".", pkg))
                     return refused();
                 if (every && !confirm("Open " + label + "?")) return refused();
@@ -1432,6 +1479,7 @@ final class AgentLoop extends Thread {
                 if (every && !what.equals("delete") && !confirm("Change this file?\n\n" + what.replace('_', ' ') + ": " + f.getName())) return refused();
                 check();
                 String changed = Files.change(service, what, f, to);
+                if (what.equals("new_folder") && f.isDirectory()) folder = f.getPath();
                 if (what.equals("move") || what.equals("delete")) { made.remove(f.getPath()); seen.remove(f.getPath()); }
                 if (to != null && (changed.startsWith("Copied") || changed.startsWith("Moved"))) made.add((to.isDirectory() ? new java.io.File(to, f.getName()) : to).getPath());
                 return changed;
@@ -1457,7 +1505,9 @@ final class AgentLoop extends Thread {
                 if ((risk != null || every) && !confirm((risk != null ? risk : "Run this command?") + "\n\n" + cmd)) return refused();
                 if (risk == null && ShellGuard.outside(cmd) && !mayRead("The files this command reads")) return refused();
                 check();
-                return WorkspacePack.run(service, cmd, a.optInt("timeout_seconds", ShellGuard.DEFAULT_TIMEOUT_S)).summary();
+                String ran = WorkspacePack.run(service, cmd, a.optInt("timeout_seconds", ShellGuard.DEFAULT_TIMEOUT_S)).summary();
+                if (!FileNames.made(cmd).isEmpty()) folder = FileNames.made(cmd);
+                return ran;
             }
             case "hand_over": {
                 if (playing && !s.hasPassword) return "Refused: the user asked you to play. Go on yourself: close this window or tap something else. Use ask_user only when a choice costs money, an advert or progress.";
@@ -1487,6 +1537,7 @@ final class AgentLoop extends Thread {
                 goQuiet = true;
                 return "Microphone off";
             case "finish":
+                if (!a.optBoolean("success") && tries == 0 && warned++ < 1) return "Not finished: you have not tried anything yet. Do the task with your tools; more_tools adds missing ones, and change_file with action new_folder makes a folder. If it is not allowed or needs an answer, call finish again and say why.";
                 if (a.optBoolean("success") && !broken.isEmpty() && warned++ < 2) return "Not finished: these files are broken or empty: " + String.join(", ", broken)
                     + ". Make them again, or call finish with success=false and tell the user.";
                 success = a.optBoolean("success") && broken.isEmpty();
@@ -2405,7 +2456,7 @@ final class AgentLoop extends Thread {
             .put("reason", p("string", "Short reason")), "action", "path"));
         t.add(tool("run_python", "Run a Python script in a sandbox, without opening any app", new JSONObject().put("code", p("string", "The whole script"))
             .put("files", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string")).put("description", "Phone files it needs, from find_files. They appear under their plain names"))
-            .put("save", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string")).put("description", "Files it writes that the user should get, in Download/Handroid"))
+            .put("save", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string")).put("description", "Files it writes that the user should get. They go to the phone folder made for this task or named by the user, otherwise to Download/Handroid"))
             .put("timeout_seconds", p("integer", "At most 240, normally 60")), "code"));
         t.add(tool("workspace_status", "List the files in your workspace and what the shell can do. Rarely needed.", new JSONObject()));
         t.add(tool("doc_tool", "Create a text or CSV file, or inspect and change CSV, text, ZIP and DOCX files. Safer than the shell for text with quotes.", new JSONObject()

@@ -135,7 +135,12 @@ final class PhoneTools {
                 int stream = stream(a.optString("kind")), max = audio.getStreamMaxVolume(stream), p = Math.max(0, Math.min(100, a.getInt("percent")));
                 try { audio.setStreamVolume(stream, Math.round(max * p / 100f), AudioManager.FLAG_SHOW_UI); }
                 catch (SecurityException e) { return "Not done: do not disturb is on, so Android does not allow this change"; }
-                return "Set the " + (a.optString("kind").isEmpty() ? "media" : a.getString("kind")) + " volume to " + Math.round(100f * audio.getStreamVolume(stream) / max) + "%";
+                // Some phones take the change a moment later, or keep a silenced sound at 0.
+                for (int i = 0; i < 10 && audio.getStreamVolume(stream) != Math.round(max * p / 100f); i++) android.os.SystemClock.sleep(50);
+                String kind = a.optString("kind").isEmpty() ? "media" : a.getString("kind");
+                int now = Math.round(100f * audio.getStreamVolume(stream) / max);
+                return Math.abs(now - p) <= 100 / max + 1 ? "Set the " + kind + " volume to " + now + "%"
+                    : "Not done: the phone keeps the " + kind + " volume at " + now + "%. Its sound switch on the side may be on silent. Tell the user; do not try again.";
             }
             case "mute": case "unmute": {
                 int stream = stream(a.optString("kind"));

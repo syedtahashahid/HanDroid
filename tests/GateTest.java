@@ -23,6 +23,9 @@ public class GateTest {
         ok(Gate.blockedPackage("com.google.android.permissioncontroller"), "permissions blocked");
         ok(Gate.blockedPackage("com.google.android.packageinstaller"), "installer blocked");
         ok(Gate.blockedPackage(null), "unknown package blocked");
+        ok(Gate.blockedPackage("com.oplus.securitypermission"), "OnePlus permission box blocked");
+        ok(Gate.unasked("com.google.android.apps.docs", "list the files in LongTest") && !Gate.unasked("com.google.android.apps.docs", "find my CV in Google Drive")
+            && !Gate.unasked("com.google.android.apps.docs.editors.docs", "write a letter") && !Gate.unasked("com.google.android.keep", "note"), "cloud files only when asked");
         ok(!Gate.blockedPackage("com.google.android.deskclock"), "clock allowed");
         ok(Gate.px(0, 1080) == 0 && Gate.px(500, 1080) == 540 && Gate.px(999, 1080) == 1079 && Gate.px(1000, 1080) == 1079, "coordinates");
         for (String m : new String[] {"com.hbl.android.hblmobilebanking HBL Mobile", "com.nayapay.app NayaPay", "com.sadapay.app SadaPay",

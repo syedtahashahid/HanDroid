@@ -36,6 +36,14 @@ final class Kit {
     private static Pattern words(String w) { return Pattern.compile("(?<![\\p{L}\\p{N}])(?:" + w + ")(?![\\p{L}\\p{N}])", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE); }
 
     /** The groups a request needs. Too many cost a little time; a missing one costs a call of more_tools. */
+    private static final Pattern LAST_APP = Pattern.compile("\\b(?:last|previous|most recent)(?: \\w+)?(?: used)? app\\b|\\bapp\\b(?: that)? i (?:was|used|had|opened)[^.,]{0,20}\\b(?:last|recently|before)\\b");
+
+    /** The user means the app used before this one, whose name the AI could only guess. */
+    static boolean lastApp(String words, String guess) {
+        String w = words.toLowerCase(Locale.ROOT);
+        return LAST_APP.matcher(w).find() && !w.contains(guess.toLowerCase(Locale.ROOT).trim());
+    }
+
     static Set<String> groups(String request) {
         Set<String> out = new LinkedHashSet<>();
         String r = request == null ? "" : request.toLowerCase(Locale.ROOT);
@@ -85,6 +93,7 @@ final class Kit {
 
     private static final Map<String, String[]> RULES = Map.of(
         "files", new String[] {
+            "To make a folder use change_file with action new_folder and a path such as Download/Trip. Files you then write or list in save go into that folder by themselves; use plain file names.",
             "If two searches with different words do not find a file, say that it was not found and finish. Do not search again with the shell.",
             "Your workspace is a private folder where relative paths start. Create files with doc_tool write_text, not with echo. The shell is Android's sh with awk, sed, grep, sort, bc, find, unzip and tar. Phone storage is /sdcard.",
             "For data, spreadsheets, charts, PDF, Word, PowerPoint, pictures and longer calculations use run_python: Python 3.13 with numpy, pandas, matplotlib, openpyxl, docx, pptx, pypdf, fpdf (fpdf2), PIL, lxml, arabic_reshaper and bidi. Its folder holds your workspace files; phone files must be named in files. It has no internet, and pip and other programs are not available. Urdu and other scripts need a font from /system/fonts. Write the whole job as one script, print what you need to know, correct errors once or twice, then finish. List files the user wants to have in save.",

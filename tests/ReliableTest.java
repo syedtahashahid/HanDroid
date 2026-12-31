@@ -20,6 +20,15 @@ public class ReliableTest {
         for (int i = 0; i < 4; i++) s.note("run_shell", "exit=1\nmore " + (char) ('a' + i));
         ok(s.stop("tap") != null, "five different failures stop it too");
         ok(Stuck.failed("run_python", "exit=0\nBROKEN a.pdf: it is empty") && !Stuck.failed("run_python", "Refused by the user") && !Stuck.failed("read_file", "Content of a.txt"), "knows failures");
+        s.reset(); for (int i = 0; i < 4; i++) s.again();
+        ok(s.stop("tap") != null && s.stop("finish") == null && s.stop("run_python") == null && s.stop("tap") == null, "useless repeats: something else may go on");
+        for (int k = 0; k < 2; k++) { for (int i = 0; i < 4; i++) s.again(); s.stop("open_app"); }
+        for (int i = 0; i < 4; i++) s.again();
+        ok(s.stop("open_app") != null && s.stop("tap") != null && s.stop("tap") != null && s.hopeless(), "going round again ends the task");
+        s.progress(); s.reset(); s.note("run_shell", "exit=1\ncat: x: Permission denied"); ok(s.stop("open_app") == null, "one refusal may be a mistake");
+        s.note("read_file", "Refused: the private folders of apps are off limits."); ok(s.stop("open_app") != null && s.stop("finish") == null, "no way around a protection");
+        ok(FileNames.made("mkdir -p /sdcard/Download/LongTest").equals("Download/LongTest") && FileNames.made("mkdir -p \"/sdcard/Download/My Trip\" && ls").equals("Download/My Trip") && FileNames.made("mkdir x").isEmpty(), "folder made by the shell");
+        ok(FileNames.named("save it in download/Trip please").equals("Download/Trip") && FileNames.named("no folder").isEmpty(), "folder named by the user");
         s.reset(); for (int i = 0; i < 9; i++) s.note("tap", "Not done: the screen changed"); ok(s.stop("tap") == null, "screen steps are not counted");
         String h = "<a rel=\"nofollow\" class=\"result__a\" href=\"//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.org%2Fx%3Fy%3D1&amp;rut=9\">The <b>A</b> &amp; B</a><a class=\"result__snippet\" href=\"x\">About &#x27;A&#39;</a>"
             + "<a class=\"result__a\" href=\"https://duckduckgo.com/y.js?ad=1\">Ad</a><a class=\"result__a\" href=\"https://b.org/\">B</a>";

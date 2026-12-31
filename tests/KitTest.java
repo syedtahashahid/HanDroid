@@ -9,6 +9,7 @@ public class KitTest {
 
     public static void main(String[] a) {
         // Requests get the groups they need.
+        ok(Kit.lastApp("Open the app I used most recently before you", "Chrome") && Kit.lastApp("go to my last app", "Maps") && !Kit.lastApp("Open Chrome", "Chrome") && !Kit.lastApp("open the last chat in the WhatsApp app", "WhatsApp"), "the app used before");
         ok(Kit.groups("draw a house and colour the roof").contains("drawing"), "a drawing gets the drawing tools");
         ok(Kit.groups("ek ghar banao").contains("drawing"), "also in Roman Urdu");
         ok(Kit.groups("make an invoice for Ali").contains("files"), "an invoice gets the file tools");

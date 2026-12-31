@@ -52,7 +52,15 @@ final class Gate {
         if (pkg == null) return true;
         String p = pkg.toLowerCase(Locale.ROOT);
         return p.equals("com.phoneagent.app") || p.endsWith("settings") || p.contains("packageinstaller")
-            || p.contains("permissioncontroller") || p.contains("securitycenter");
+            || p.contains("permissioncontroller") || p.contains("securitypermission") || p.contains("securitycenter");
+    }
+
+    private static final Pattern CLOUD = Pattern.compile("apps\\.docs(?!\\.editors)|dropbox|skydrive|onedrive|dubox|terabox|mega\\.privacy|com\\.box\\.");
+    private static final Pattern CLOUD_WORDS = Pattern.compile("drive|cloud|dropbox|tera ?box|\\bmega\\b|\\bbox\\b|backup|ڈرائیو|ڈراپ|کلاؤڈ|ड्राइव|क्लाउड");
+
+    /** The user's private online files are opened only when the user speaks of them, never to look for something that is missing on the phone. */
+    static boolean unasked(String pkg, String userWords) {
+        return CLOUD.matcher(pkg.toLowerCase(Locale.ROOT)).find() && !CLOUD_WORDS.matcher(userWords.toLowerCase(Locale.ROOT)).find();
     }
 
     /** Android's own settings may be read after the agent opened a harmless page. Installers and permission screens never. */
