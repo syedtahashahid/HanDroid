@@ -28,30 +28,35 @@ final class Starter {
         return java.util.Arrays.asList("oneplus", "oppo", "realme", "xiaomi", "vivo").contains(Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT));
     }
 
-    private static boolean ready(Activity a) {
+    private static boolean ready(Activity a, boolean talk) {
         if (!setUp(a)) {
             a.startActivity(new Intent(a, PageActivity.class).setAction("setup"));
             return false;
         }
         AgentService s = AgentService.instance;
-        if (s.running() && !s.resting()) {
-            Toast.makeText(a, "A task is already running", Toast.LENGTH_SHORT).show();
+        // A typed task may replace a conversation that is only listening.
+        if (talk ? s.running() && !s.resting() && !s.ending() : s.working()) {
+            Toast.makeText(a, s.working() ? "A task is already running" : "Already listening", Toast.LENGTH_SHORT).show();
             return false;
         }
         return true;
     }
 
-    /** Ends a session that only rests as a bubble, then runs the action. */
+    /** Ends a session that only rests or listens, then runs the action. */
     static void afterResting(Runnable then) {
         AgentService s = AgentService.instance;
-        if (s == null || !s.resting()) { then.run(); return; }
+        if (s == null || !s.running()) { then.run(); return; }
         s.stopTask("a new session was started");
-        new Handler(Looper.getMainLooper()).postDelayed(then, 700);
+        Handler h = new Handler(Looper.getMainLooper());
+        long end = android.os.SystemClock.uptimeMillis() + 3000;
+        h.postDelayed(new Runnable() {
+            @Override public void run() { if (s.running() && android.os.SystemClock.uptimeMillis() < end) h.postDelayed(this, 100); else then.run(); }
+        }, 100);
     }
 
     /** False when it could not start. "done" runs once it has started. When permission is missing it asks, and the activity calls again. */
     static boolean talk(Activity a, Runnable done) {
-        if (!ready(a)) return false;
+        if (!ready(a, true)) return false;
         if (a.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             a.requestPermissions(Build.VERSION.SDK_INT >= 33 ? new String[] {Manifest.permission.RECORD_AUDIO, "android.permission.POST_NOTIFICATIONS"}
                 : new String[] {Manifest.permission.RECORD_AUDIO}, 1);
@@ -61,6 +66,7 @@ final class Starter {
         if (o == null) return false;
         o.voice = true;
         o.inApp = a instanceof MainActivity;
+        o.stay = a.getIntent().getBooleanExtra("stay", false);
         Context app = a.getApplicationContext();
         afterResting(() -> TalkService.begin(a, () -> {
             AgentService s = AgentService.instance;
@@ -72,7 +78,7 @@ final class Starter {
 
     /** Starts a typed task. "picture" is a base64 JPEG or null; "soFar" says what a cut-off task had already done, or null. */
     static boolean run(Activity a, String task, String picture, String soFar) {
-        if (!ready(a)) return false;
+        if (!ready(a, false)) return false;
         AgentLoop.Options o = Prefs.options(a);
         if (o == null) return false;
         o.task = task;

@@ -54,8 +54,59 @@ public class AgentService extends AccessibilityService {
         final Set<Integer> switches = new HashSet<>();
     }
 
+    private Bubble bubble;
+    /** The panel is on the screen, so the small logo is not needed. */
+    volatile boolean panel;
+    private final android.content.BroadcastReceiver screen = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { bubble(); WakeWord.changed(); }
+    };
+
+    private int events, flags;
+
+    /** Without a task Android need not report every change on the screen, nor pass on the volume keys. That saves power in all apps. */
+    synchronized void awake(boolean on) {
+        android.accessibilityservice.AccessibilityServiceInfo i = getServiceInfo();
+        if (i == null) return;
+        if (events == 0) { events = i.eventTypes; flags = i.flags; }
+        int extra = android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS | android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        i.eventTypes = on ? events : 0;
+        i.flags = on ? flags : flags & ~extra;
+        setServiceInfo(i);
+        // What it remembers of the screen is old by now.
+        if (on && android.os.Build.VERSION.SDK_INT >= 33) clearCache();
+    }
+
+    /** A session has ended. A new one may already have begun. */
+    synchronized void ended(AgentLoop l) { if (loop == l) awake(false); }
+
+    void panel(boolean on) { panel = on; bubble(); }
+
+    /** The panel has turned into the logo. Runs on the main thread. */
+    void folded() { panel = false; if (bubble != null) bubble.now(); }
+    boolean bubbleFits() { return bubble != null && bubble.fits(); }
+
+    /** Stopped, but still putting things away for a moment. */
+    boolean ending() { AgentLoop l = loop; return running() && l.ending(); }
+
+    /** Shows or hides the small logo, whichever fits now. */
+    void bubble() { Bubble b = bubble; if (b != null) b.refresh(); }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        bubble();
+    }
+
     @Override protected void onServiceConnected() {
         instance = this;
+        awake(running() && !resting());
+        if (bubble == null) {
+            bubble = new Bubble(this);
+            android.content.IntentFilter f = new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF);
+            f.addAction(Intent.ACTION_SCREEN_ON);
+            f.addAction(Intent.ACTION_USER_PRESENT);
+            registerReceiver(screen, f);
+        }
+        bubble();
         AlwaysService.start(this);
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
@@ -69,6 +120,7 @@ public class AgentService extends AccessibilityService {
     @Override public boolean onUnbind(Intent i) {
         stopTask("accessibility was turned off");
         instance = null;
+        if (bubble != null) { bubble.remove(); bubble = null; unregisterReceiver(screen); }
         return super.onUnbind(i);
     }
 
@@ -83,6 +135,7 @@ public class AgentService extends AccessibilityService {
     synchronized boolean startTask(AgentLoop.Options options) {
         if (running()) return false;
         reload();
+        awake(true);
         loop = new AgentLoop(this, options);
         loop.start();
         return true;
@@ -90,6 +143,9 @@ public class AgentService extends AccessibilityService {
 
     /** True while a session only waits for a tap on the bubble. */
     boolean resting() { AgentLoop l = loop; return running() && l.resting; }
+
+    /** True while a request is being worked on, not while a conversation only listens or rests. */
+    boolean working() { AgentLoop l = loop; return running() && l.working(); }
 
     /** Wakes a resting conversation. False when there is none. */
     boolean wakeBubble() { AgentLoop l = loop; return resting() && l.wakeBubble(); }

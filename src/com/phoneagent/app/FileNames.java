@@ -24,6 +24,15 @@ final class FileNames {
             : ARCHIVE.contains(e) ? "archive" : e.equals("apk") || e.equals("apks") || e.equals("xapk") ? "installer" : "other";
     }
 
+    /** Kinds of file a person wants to open, unlike scripts and leftovers. */
+    static boolean result(String name) {
+        String k = kind(name), e = ending(name);
+        return !name.startsWith(".") && (Set.of("photo", "video", "audio", "document").contains(k) || Set.of("csv", "txt", "md", "html", "svg", "json", "zip", "xlsx", "pptx", "docx", "pdf").contains(e));
+    }
+
+    /** "v" kept from "low" to "high". */
+    static int between(int v, int low, int high) { return Math.max(low, Math.min(Math.max(low, high), v)); }
+
     static boolean text(String name) { return TEXT.contains(ending(name)); }
 
     /** True when every word appears in the name or, failing that, somewhere in the path. */

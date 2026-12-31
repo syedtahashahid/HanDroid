@@ -40,7 +40,9 @@ final class Overlay {
     private final Runnable onStop, onTouch;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Ui ui;
-    static final int LISTENING = Color.rgb(70, 200, 120), THINKING = Color.rgb(255, 200, 60), ACTING = Color.rgb(255, 122, 0), PAUSED = Color.rgb(150, 165, 172);
+    static final int LISTENING = Color.rgb(162, 77, 255), THINKING = Color.rgb(160, 156, 178), ACTING = Color.rgb(64, 190, 120), PAUSED = Color.rgb(130, 126, 146);
+    /** Rings and arrows that show the user a place. Orange stands out on every app. */
+    private static final int MARK = Color.rgb(255, 122, 0);
     /** Kinds of question card. */
     static final int NONE = 0, CONFIRM = 1, ASK = 2, HAND_OVER = 3;
     private LinearLayout bar, parts;
@@ -65,6 +67,7 @@ final class Overlay {
             closeTypeBox();
             if (bar != null) wm.removeView(bar);
             bar = null;
+            ((AgentService) service).panel(false);
         });
     }
     private final Consumer<String> onTyped;
@@ -106,7 +109,7 @@ final class Overlay {
         return p;
     }
 
-    /** Shows what is happening now. Tap the panel for the list of steps, drag it to move it. */
+    /** Shows what is happening now. Tap the panel to make it larger or smaller, drag it to move it. */
     void show(String s) {
         if (quiet && talk) { last = s; Chat.live(s); }
         main.post(() -> {
@@ -160,49 +163,145 @@ final class Overlay {
 
     private void build() {
         bar = box();
-        LinearLayout row = ui.row();
+        row = ui.row();
+        logo = Bubble.face(service);
+        logo.setLayoutParams(new LinearLayout.LayoutParams(dp(Bubble.SIZE), dp(Bubble.SIZE)));
         wave = new Wave(service, ui);
-        row.addView(wave, new LinearLayout.LayoutParams(dp(28), dp(24)));
+        wave.setLayoutParams(new LinearLayout.LayoutParams(dp(28), dp(24)));
         status = ui.text("", 15, ui.text);
         status.setMaxLines(2);
         status.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams rest = Ui.rest();
         rest.leftMargin = dp(12);
-        row.addView(status, rest);
+        status.setLayoutParams(rest);
         type = ui.button("Type", false, () -> { if (resume != null) goOn(); else typeBox(); });
-        row.addView(type, ui.beside(8));
-        ImageView stop = ui.icon(R.drawable.ic_stop, "Stop", ui.bad, ui.raised, 44, onStop);
-        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(dp(44), dp(44));
-        right.leftMargin = dp(8);
-        row.addView(stop, right);
+        type.setLayoutParams(ui.beside(8));
+        // The panel goes at once; the task needs a moment to end.
+        stop = ui.icon(R.drawable.ic_stop, "Stop", ui.bad, ui.raised, 44, () -> { onStop.run(); closed = true; closeTypeBox(); fold(); });
         bar.addView(row);
+        details = ui.column();
         captions = ui.text("", 14, ui.soft);
         captions.setMaxLines(3);
         captions.setEllipsize(TextUtils.TruncateAt.START);
         captions.setVisibility(View.GONE);
-        bar.addView(captions, ui.wide(8));
+        details.addView(captions, ui.wide(8));
         parts = ui.column();
-        bar.addView(parts);
+        details.addView(parts);
         steps = ui.text("No steps yet", 13, ui.soft);
-        steps.setVisibility(View.GONE);
-        bar.addView(steps, ui.wide(8));
-        WindowManager.LayoutParams p = params(Gravity.TOP, false);
-        p.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
-        float[] from = new float[2];
+        details.addView(steps, ui.wide(8));
+        bar.addView(details);
+        place = params(Gravity.TOP, false);
+        place.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+        float[] from = new float[4];
         boolean[] moved = new boolean[1];
         bar.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_OUTSIDE) { onTouch.run(); return false; }
-            if (e.getAction() == MotionEvent.ACTION_DOWN) { from[0] = e.getRawY(); from[1] = p.y; moved[0] = false; }
-            float d = e.getRawY() - from[0];
-            if (e.getAction() == MotionEvent.ACTION_MOVE && (moved[0] || Math.abs(d) > dp(8))) {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) { from[0] = e.getRawX(); from[1] = e.getRawY(); from[2] = place.x; from[3] = place.y; moved[0] = false; }
+            float dx = e.getRawX() - from[0], dy = e.getRawY() - from[1];
+            if (e.getAction() == MotionEvent.ACTION_MOVE && (moved[0] || Math.hypot(dx, dy) > dp(8))) {
                 moved[0] = true;
-                p.y = Math.max(0, Math.round(from[1] + d));
-                wm.updateViewLayout(bar, p);
+                // The small form is placed from its own side of the screen.
+                if (!large) place.x = Math.round(from[2] + (Bubble.left(service) ? dx : -dx));
+                place.y = Math.max(0, Math.round(from[3] + dy));
+                wm.updateViewLayout(bar, place);
             }
-            if (e.getAction() == MotionEvent.ACTION_UP && !moved[0]) steps.setVisibility(steps.getVisibility() == View.GONE ? View.VISIBLE : View.GONE);
+            if (e.getAction() == MotionEvent.ACTION_UP) {
+                if (!moved[0]) size(!large, 8000);
+                else if (!large) {
+                    android.graphics.Point z = ((AgentService) service).size();
+                    int middle = place.x + bar.getWidth() / 2;
+                    Bubble.keep(service, (Bubble.left(service) ? middle : z.x - middle) < z.x / 2, place.y / (float) z.y);
+                    size(false, 0);
+                }
+            }
             return true;
         });
-        wm.addView(bar, p);
+        large = false;
+        arrange();
+        wm.addView(bar, place);
+        ((AgentService) service).panel(true);
+    }
+
+    /** Turns the panel into the small logo: everything but the logo fades, and the logo stays where it is. */
+    private void fold() {
+        main.removeCallbacks(shrink);
+        if (bar == null) return;
+        View old = bar;
+        AgentService s = (AgentService) service;
+        bar = null;
+        resume = null;
+        if (large || old.getVisibility() != View.VISIBLE || !s.bubbleFits()) { s.folded(); wm.removeView(old); return; }
+        fade(old, () -> { s.folded(); main.postDelayed(() -> wm.removeView(old), 60); });
+    }
+
+    private void fade(View panel, Runnable then) {
+        panel.setElevation(0);
+        wave.animate().alpha(0).setDuration(160).start();
+        stop.animate().alpha(0).setDuration(160).start();
+        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofInt(255, 0).setDuration(160);
+        a.addUpdateListener(x -> panel.getBackground().setAlpha((Integer) x.getAnimatedValue()));
+        a.start();
+        // Not tied to the animation, which phones can switch off.
+        main.postDelayed(then, 170);
+    }
+
+    private void unfade() {
+        bar.setElevation(dp(6));
+        bar.getBackground().setAlpha(255);
+        for (View v : new View[] {wave, stop}) { v.animate().cancel(); v.setAlpha(1); }
+    }
+
+    private LinearLayout row;
+    private ImageView logo, stop;
+    private LinearLayout details;
+    private WindowManager.LayoutParams place;
+    /** The full panel with words and buttons. Otherwise only the logo, the voice bars and Stop are shown. */
+    private boolean large;
+    private final Runnable shrink = () -> size(false, 0);
+
+    /** Opens the panel, for good when "ms" is 0, or makes it small again. Runs on the main thread. */
+    private void size(boolean big, long ms) {
+        main.removeCallbacks(shrink);
+        if (bar == null) return;
+        // While the user has control, Continue has to stay in reach.
+        large = big || resume != null;
+        arrange();
+        wm.updateViewLayout(bar, place);
+        if (big && ms > 0) main.postDelayed(shrink, ms);
+    }
+
+    private void arrange() {
+        int words = large ? View.VISIBLE : View.GONE;
+        status.setVisibility(words);
+        type.setVisibility(words);
+        details.setVisibility(words);
+        bar.setContentDescription(large ? null : "Handroid is at work. Tap for details.");
+        // The logo is on the side of the screen edge, exactly where it floats when nothing happens.
+        View[] order = large ? new View[] {wave, status, type, stop} : Bubble.left(service) ? new View[] {logo, wave, stop} : new View[] {stop, wave, logo};
+        row.removeAllViews();
+        for (View v : order) row.addView(v);
+        LinearLayout.LayoutParams w = (LinearLayout.LayoutParams) wave.getLayoutParams(), e = (LinearLayout.LayoutParams) stop.getLayoutParams();
+        w.leftMargin = w.rightMargin = dp(large ? 0 : 10);
+        e.leftMargin = dp(large ? 8 : 0);
+        int side = dp(large ? 16 : 4), top = dp(large ? 12 : 4);
+        bar.setPadding(side, top, side, top);
+        ((GradientDrawable) bar.getBackground()).setCornerRadius(dp(large ? 20 : 28));
+        WindowManager.LayoutParams p = params(Gravity.TOP, false);
+        place.width = large ? p.width : WindowManager.LayoutParams.WRAP_CONTENT;
+        place.gravity = large ? p.gravity : Gravity.TOP | (Bubble.left(service) ? Gravity.LEFT : Gravity.RIGHT);
+        place.x = large ? 0 : dp(Bubble.EDGE - 4);
+        // The small form sits where the idle logo was.
+        place.y = large ? p.y : Math.max(0, Bubble.top(((AgentService) service)) - dp(4));
+    }
+
+    /** The files of the last request, to open with a tap. */
+    void files(List<String> paths) {
+        main.post(() -> { if (bar != null && !paths.isEmpty()) { rows(parts, paths); size(true, 15000); } });
+    }
+
+    private void rows(LinearLayout l, List<String> paths) {
+        for (int i = 0; i < Math.min(3, paths.size()); i++) l.addView(FileCard.row(ui, new java.io.File(paths.get(i)), ui.raised), ui.wide(8));
+        if (paths.size() > 3) l.addView(ui.text(paths.size() - 3 + " more in the chat", 13, ui.soft), ui.wide(6));
     }
 
     /** Shows that the user has control, with a Continue button. Called on the main thread. */
@@ -214,6 +313,7 @@ final class Overlay {
         type.setTextColor(ui.onAccent);
         type.setBackground(ui.pressable(ui.accent, 22));
         resume = onContinue;
+        size(true, 0);
     }
 
     private void goOn() {
@@ -229,16 +329,18 @@ final class Overlay {
         type.setText("Type");
         type.setTextColor(ui.text);
         type.setBackground(ui.pressable(ui.raised, 22));
+        size(false, 0);
     }
 
     /** Ends the pause because the user spoke or stopped the task. */
     void release() { main.post(this::unhold); }
 
     /** Shows how a typed task ended for a few seconds. Tap it to open the chat. */
-    void finish(String result, boolean good) {
+    void finish(String result, boolean good, List<String> files) {
         main.post(() -> {
             if (bar == null) { closed = true; return; }
             closed = true;
+            ((AgentService) service).panel(false);
             closeTypeBox();
             View old = bar;
             wm.removeView(old);
@@ -250,11 +352,12 @@ final class Overlay {
             t.setMaxLines(6);
             t.setEllipsize(TextUtils.TruncateAt.END);
             l.addView(t, ui.wide(4));
+            rows(l, files);
             l.addView(ui.text("Tap to open the chat", 13, ui.soft), ui.wide(6));
             Runnable gone = () -> { if (l.isAttachedToWindow()) wm.removeView(l); };
             l.setOnClickListener(v -> { gone.run(); ((AgentService) service).openChat(); });
             wm.addView(l, params(Gravity.TOP, false));
-            main.postDelayed(gone, 8000);
+            main.postDelayed(gone, files.isEmpty() ? 8000 : 15000);
         });
     }
 
@@ -335,7 +438,7 @@ final class Overlay {
             line.setStyle(Paint.Style.STROKE);
             line.setStrokeWidth(5 * d);
             line.setStrokeCap(Paint.Cap.ROUND);
-            line.setColor(ACTING);
+            line.setColor(MARK);
             fill.setColor(Color.rgb(24, 32, 36));
             words.setColor(Color.WHITE);
             words.setTextSize(17 * c.getResources().getDisplayMetrics().scaledDensity);
@@ -415,56 +518,31 @@ final class Overlay {
         }
     }
 
-    /** Shrinks to a small bubble. Returns true when it was tapped, or false when the time is up. */
-    boolean rest(String label, long ms) throws InterruptedException {
+    /** Leaves only the small logo. Returns true when it was tapped, or false when the time is up. */
+    boolean rest(long ms) throws InterruptedException {
         ArrayBlockingQueue<Boolean> tapped = new ArrayBlockingQueue<>(1);
         bubble = tapped;
-        View[] pill = new View[1];
         main.post(() -> {
-            if (closed) return;
-            if (bar != null) bar.setVisibility(View.GONE);
-            LinearLayout t = ui.row();
-            t.setBackground(ui.shape(ui.accent, 28));
-            t.setPadding(dp(18), dp(14), dp(22), dp(14));
-            t.setContentDescription(label);
-            ImageView mic = new ImageView(service);
-            mic.setImageResource(R.drawable.ic_mic);
-            mic.setColorFilter(ui.onAccent);
-            t.addView(mic, new LinearLayout.LayoutParams(dp(26), dp(26)));
-            t.addView(ui.text(label, 17, ui.onAccent), ui.beside(8));
-            WindowManager.LayoutParams p = params(Gravity.TOP, false);
-            p.width = WindowManager.LayoutParams.WRAP_CONTENT;
-            p.gravity = Gravity.TOP | Gravity.END;
-            p.x = dp(8);
-            p.y = restY < 0 ? Math.round(service.getResources().getDisplayMetrics().heightPixels * 0.72f) : restY;
-            float[] from = new float[2];
-            boolean[] moved = new boolean[1];
-            t.setOnTouchListener((v, e) -> {
-                if (e.getAction() == MotionEvent.ACTION_DOWN) { from[0] = e.getRawY(); from[1] = p.y; moved[0] = false; }
-                float d = e.getRawY() - from[0];
-                if (e.getAction() == MotionEvent.ACTION_MOVE && (moved[0] || Math.abs(d) > dp(8))) {
-                    moved[0] = true;
-                    restY = p.y = Math.max(0, Math.round(from[1] + d));
-                    wm.updateViewLayout(t, p);
-                }
-                if (e.getAction() == MotionEvent.ACTION_UP && !moved[0]) tapped.offer(true);
-                return true;
-            });
-            pill[0] = t;
-            wm.addView(t, p);
+            AgentService s = (AgentService) service;
+            Runnable gone = () -> {
+                // Tapped again or stopped meanwhile.
+                if (bubble != tapped) return;
+                s.folded();
+                main.postDelayed(() -> { if (bubble == tapped && bar != null) bar.setVisibility(View.GONE); }, 60);
+            };
+            if (bar == null || large) { if (bar != null) { size(false, 0); bar.setVisibility(View.GONE); } gone.run(); } else fade(bar, gone);
         });
         try {
             return tapped.poll(ms, TimeUnit.MILLISECONDS) != null;
         } finally {
             bubble = null;
             main.post(() -> {
-                if (pill[0] != null) wm.removeView(pill[0]);
-                if (bar != null) { bar.setVisibility(View.VISIBLE); captions.setVisibility(View.GONE); }
+                if (bar != null) { size(false, 0); unfade(); bar.setVisibility(View.VISIBLE); captions.setVisibility(View.GONE); }
+                ((AgentService) service).panel(bar != null);
             });
         }
     }
 
-    private int restY = -1;
     private volatile ArrayBlockingQueue<Boolean> bubble;
 
     /** Does what a tap on the bubble does. False when there is no bubble. */
@@ -488,8 +566,7 @@ final class Overlay {
         main.post(() -> {
             closed = true;
             closeTypeBox();
-            if (bar != null) wm.removeView(bar);
-            bar = null;
+            fold();
         });
     }
 

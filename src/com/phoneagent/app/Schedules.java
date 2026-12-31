@@ -105,7 +105,7 @@ public class Schedules extends BroadcastReceiver {
         m.createNotificationChannel(new NotificationChannel("due", "Scheduled tasks", NotificationManager.IMPORTANCE_HIGH));
         PendingIntent run = PendingIntent.getActivity(c, id, new Intent(c, RunActivity.class).setAction("run").putExtra("task", task)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        m.notify(1000 + id, new Notification.Builder(c, "due").setSmallIcon(R.drawable.ic_mic).setContentTitle("Time for: " + task)
+        m.notify(1000 + id, new Notification.Builder(c, "due").setSmallIcon(R.drawable.ic_hand).setContentTitle("Time for: " + task)
             .setContentText("Tap to start").setContentIntent(run).setAutoCancel(true).build());
     }
 }

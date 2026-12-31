@@ -41,6 +41,7 @@ public class MainActivity extends Activity {
     private LinearLayout list, setup, attached;
     private ScrollView scroll;
     private TextView title, safety, plan;
+    private ImageView word;
     private EditText box;
     private ImageView go, mic;
     /** What a spoken conversation is doing, while it stays in the app. */
@@ -70,6 +71,7 @@ public class MainActivity extends Activity {
         v.addView(composer());
         setContentView(v);
         colourBars(this, ui);
+        listen = b == null && fromIcon(getIntent());
         if (b == null && !Starter.setUp(this) && !Prefs.of(this).getBoolean("welcomed", false)) {
             Prefs.of(this).edit().putBoolean("welcomed", true).apply();
             page("setup");
@@ -97,6 +99,13 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams p = Ui.rest();
         p.leftMargin = ui.dp(4);
         h.addView(title, p);
+        word = new ImageView(this);
+        word.setImageResource(R.drawable.wordmark);
+        word.setScaleType(ImageView.ScaleType.FIT_START);
+        word.setContentDescription("Handroid");
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(0, ui.dp(22), 1);
+        wp.leftMargin = ui.dp(4);
+        h.addView(word, wp);
         h.addView(ui.icon(R.drawable.ic_add, "New chat", ui.text, ui.back, 48, () -> {
             if (!Chat.startNew()) Toast.makeText(this, "Stop the running task first", Toast.LENGTH_SHORT).show();
         }));
@@ -240,8 +249,32 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         Chat.listener = this::changed;
+        // Files may have been changed or deleted in another app meanwhile.
+        lastDrawn = "";
         changed();
         AlwaysService.start(this);
+        if (listen) { listen = false; listenUntil = android.os.SystemClock.uptimeMillis() + 4000; main.postDelayed(this::listen, 250); }
+    }
+
+    /** The user has just tapped the app's icon, which also starts listening. */
+    private boolean listen;
+    private long listenUntil;
+
+    private static boolean fromIcon(Intent i) {
+        return i != null && Intent.ACTION_MAIN.equals(i.getAction()) && i.hasCategory(Intent.CATEGORY_LAUNCHER) && (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
+    }
+
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        listen = fromIcon(i);
+    }
+
+    private void listen() {
+        if (Chat.listener == null || !Prefs.of(this).getBoolean("listen", true) || !box.getText().toString().trim().isEmpty() || picture != null) return;
+        AgentService s = AgentService.instance;
+        // Accessibility connects a moment after the app was started.
+        if (s == null) { if (android.os.SystemClock.uptimeMillis() < listenUntil) main.postDelayed(this::listen, 300); return; }
+        if (Starter.setUp(this) && (!s.running() || s.resting())) Starter.talk(this, () -> { });
     }
 
     @Override protected void onStart() {
@@ -292,7 +325,9 @@ public class MainActivity extends Activity {
         String now = Chat.id() + items + opened;
         if (now.equals(lastDrawn)) return;
         lastDrawn = now;
-        title.setText(items.length() == 0 ? "Handroid" : Chat.title());
+        title.setText(items.length() == 0 ? "" : Chat.title());
+        title.setVisibility(items.length() == 0 ? View.GONE : View.VISIBLE);
+        word.setVisibility(items.length() == 0 ? View.VISIBLE : View.GONE);
         boolean atEnd = !scroll.canScrollVertically(1);
         list.removeAllViews();
         if (items.length() == 0) empty();
@@ -317,6 +352,11 @@ public class MainActivity extends Activity {
     private void empty() {
         View space = new View(this);
         list.addView(space, new LinearLayout.LayoutParams(-1, 0, 1));
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo_round);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ui.dp(112), ui.dp(112));
+        lp.bottomMargin = ui.dp(20);
+        list.addView(logo, lp);
         TextView t = ui.text("What should I do on your phone?", 24, ui.text);
         t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         list.addView(t);
@@ -374,6 +414,8 @@ public class MainActivity extends Activity {
             r.setTextIsSelectable(true);
             c.addView(r, ui.wide(6));
         }
+        JSONArray files = o.optJSONArray("files");
+        for (int i = 0; files != null && i < files.length(); i++) c.addView(FileCard.row(ui, new java.io.File(files.optString(i)), ui.raised), ui.wide(10));
         if (n > 0) {
             boolean open = opened.contains(id);
             TextView more = ui.text(open ? "Hide steps" : running ? steps.optString(n - 1) : "Show steps", 14, ui.accent);

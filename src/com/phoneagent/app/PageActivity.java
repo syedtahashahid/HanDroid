@@ -317,6 +317,8 @@ public class PageActivity extends Activity {
         });
         if (Build.VERSION.SDK_INT >= 33) item("Quick Settings button", "Start talking from any app", () -> getSystemService(StatusBarManager.class).requestAddTileService(
             new ComponentName(this, TalkTile.class), getString(R.string.tile), Icon.createWithResource(this, R.drawable.ic_mic), getMainExecutor(), r -> { }));
+        toggle("Listen when I open it", "A tap on the Handroid icon starts listening at once", Prefs.of(this).getBoolean("listen", true), v -> s.edit().putBoolean("listen", v).apply());
+        toggle("Floating logo", "Stays at the edge of the screen in other apps. Tap it to talk, drag it to move or hide it.", Bubble.on(this), v -> s.edit().putBoolean("bubble", v).apply());
         body.addView(ui.heading("Safety and control"));
         item("Safety", Prefs.SAFETY[Prefs.safety(this)], () -> choose("Safety", Prefs.SAFETY, Prefs.safety(this), i -> s.edit().putInt("safety", i).apply()));
         toggle("Plan first", "Shows its plan and waits for your OK", Prefs.plan(this), v -> s.edit().putBoolean("plan", v).apply());

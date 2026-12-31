@@ -1,6 +1,6 @@
 # Handroid
 
-**Version 2.3.0** (31 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
+**Version 2.4.0** (31 December 2026). To use the app, read [part 1](#part-1-using-it). To change it, go to [part 2](#part-2-developing-it).
 
 An Android app that you talk to while it does tasks on your phone. You can also type a request, such as "open Clock and show my alarms". An AI model reads the screen and chooses each step; the app taps, types and swipes.
 
@@ -39,10 +39,10 @@ Requires Android 11 or newer.
 
 ## Talking to it
 
-Tap the microphone and speak, or add the **Talk to Agent** button to Quick Settings to start from any app. It answers aloud while it works, and you can interrupt or change the request at any time.
+Tap the Handroid icon: it opens and listens at once (**Settings → Listen when I open it**). You can also tap the microphone in the app, or add the **Talk to Handroid** button to Quick Settings to start from any app. It answers aloud while it works, and you can interrupt or change the request at any time.
 
 - "Stop" ends the current request. **Volume Down** does the same. The **Stop** button ends the session.
-- You do not have to say goodbye. After a few quiet seconds, or a "thanks", the microphone turns off and a small **Tap to talk** bubble stays, for 30 minutes if **Always on** is off.
+- You do not have to say goodbye. After a few quiet seconds, or a "thanks", the microphone turns off and the small logo stays at the edge of the screen. Tap it to go on. It is also there after you stop a task or leave the app. Drag it to move it, or on to **Hide** to put it away until you open Handroid again. **Settings → Floating logo** switches it off. While Handroid talks or works, the logo becomes a small bar with **Stop**. Tap the bar to see what it is doing, or to type.
 - Without a voice sample, speech is handled by the speech services on your phone, so languages depend on what is installed. English, Urdu, Hindi and Arabic can be chosen.
 - Risky steps need a tap on **Allow**. A spoken "yes" is not accepted.
 
@@ -196,7 +196,9 @@ Plain Java, about 7,000 lines, one package, screens built in code. The only libr
 7. It ends with `finish`, an answer, Stop, or the step limit (asks after every 40, ends at 200).
 8. A clean success is saved by `Memory.learn()`.
 
-**Voice sessions** repeat this for each request. After 12 quiet seconds (25 after a question, 30 at the start) the microphone goes off and the bubble appears.
+**Idle.** Without a task, `AgentService.awake(false)` tells Android to send no screen events or volume keys. A resting session ends after 5 minutes (the logo stays), and the speech model leaves memory after 2.
+
+**Voice sessions** repeat this for each request. After 12 quiet seconds (25 after a question, 30 at the start) the microphone goes off and the logo appears (`Bubble.java`).
 
 **When the user touches the screen**, the loop pauses and drops the planned action.
 
@@ -325,6 +327,8 @@ All in `src/com/phoneagent/app/`.
 | `MainActivity.java`, `PageActivity.java` | Chat, and all pages behind it |
 | `PyBox.java`, `PyService.java`, `python/` | The Python sandbox: sending a script and its files, the isolated process, the in-memory folder and the packing script |
 | `python/handdocs.py` | Document templates, reading documents, and the check of new files |
+| `Bubble.java` | The small floating logo |
+| `FileCard.java` | A file in the chat or panel, with a small picture; a tap opens it |
 | `Ocr.java` | Text in photos and scans, on the phone |
 | `Web.java`, `WebText.java` | Web search (DuckDuckGo's HTML page) and reading pages. Only search results and links from the user are opened, never local addresses |
 | `Stuck.java` | Stops a task that keeps failing and asks the user |
@@ -392,6 +396,7 @@ These passed the automatic checks where possible but have not been tried on a ph
 
 | Version | Changes |
 |---|---|
+| 2.4.0 | New logo, HANDROID lettering and colours. Opening the app starts listening. A small floating logo stays at the edge of the screen, and grows into a small bar while Handroid talks or works. Uses less power when idle. Files appear as cards that open in your own apps |
 | 2.3.0 | Every document is opened again and checked before a task counts as done. Handroid asks after repeated failures. Templates for invoices, quotations, letters, CVs and reports. Reads PDF, Office files, photos and scans (English and Urdu, on the phone). Web search without a browser |
 | 2.2.0 | Python 3.13 inside the app, with numpy, pandas, matplotlib, openpyxl, python-docx, python-pptx, pypdf, fpdf2 and Pillow (`run_python`). Scripts run in Android's isolated process: no internet, and only the files of the task. Talking stays in the chat until another app is needed |
 | 2.1.0 | Sequences: a task that worked is saved with blanks, such as "Send {file} to {choice} in whatsapp", and runs again with other values and far fewer AI calls |

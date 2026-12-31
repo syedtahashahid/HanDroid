@@ -22,18 +22,19 @@ final class Ui {
     Ui(Context c) {
         this.c = c;
         boolean dark = (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        back = dark ? 0xFF0F1619 : 0xFFF5F7F7;
-        card = dark ? 0xFF1A252A : 0xFFFFFFFF;
-        raised = dark ? 0xFF26343A : 0xFFE4EBED;
-        text = dark ? 0xFFECF1F2 : 0xFF162125;
-        soft = dark ? 0xFFA3B3B8 : 0xFF52636A;
-        accent = dark ? 0xFFF2A541 : 0xFF1F5E73;
-        onAccent = dark ? 0xFF241700 : Color.WHITE;
-        mine = dark ? 0xFF1F4E5F : 0xFFD3E6EC;
-        onMine = dark ? 0xFFF2F8FA : 0xFF10282F;
+        // Matte black, silver and violet, like the logo.
+        back = dark ? 0xFF08080B : 0xFFF6F5F9;
+        card = dark ? 0xFF15141B : 0xFFFFFFFF;
+        raised = dark ? 0xFF25232F : 0xFFE9E6F1;
+        text = dark ? 0xFFF1EFF6 : 0xFF17131F;
+        soft = dark ? 0xFFABA7B9 : 0xFF5D5869;
+        accent = dark ? 0xFFB07CFF : 0xFF6B1FD1;
+        onAccent = dark ? 0xFF160029 : Color.WHITE;
+        mine = dark ? 0xFF3A2168 : 0xFFE7DBFB;
+        onMine = dark ? 0xFFF6F0FF : 0xFF24103F;
         good = dark ? 0xFF5FD08F : 0xFF187A45;
         bad = dark ? 0xFFFF8A78 : 0xFFB3341F;
-        line = dark ? 0xFF33434A : 0xFFD3DCDF;
+        line = dark ? 0xFF343142 : 0xFFD9D5E3;
     }
 
     int dp(float v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }

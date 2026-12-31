@@ -38,7 +38,18 @@ final class WakeWord {
         new Thread(this::run, "wake word").start();
     }
 
-    void close() { closed = true; }
+    void close() { closed = true; changed(); }
+
+    private static final Object SCREEN = new Object();
+
+    /** The screen went on or off, or was unlocked. */
+    static void changed() { synchronized (SCREEN) { SCREEN.notifyAll(); } }
+
+    /** With the screen off or locked there is nothing to check until that changes. */
+    private void rest() throws InterruptedException {
+        boolean open = context.getSystemService(PowerManager.class).isInteractive() && !context.getSystemService(KeyguardManager.class).isKeyguardLocked();
+        synchronized (SCREEN) { if (!closed) SCREEN.wait(open ? 1500 : 600000); }
+    }
 
     private boolean wanted() {
         AgentService s = AgentService.instance;
@@ -49,10 +60,10 @@ final class WakeWord {
     private void run() {
         try {
             // Without a connection it tries again every five minutes.
-            for (long next = 0; !closed && !VoicePack.has(context, VoicePack.WAKE); Thread.sleep(2000))
+            for (long next = 0; !closed && !VoicePack.has(context, VoicePack.WAKE); Thread.sleep(VoicePack.busy() ? 2000 : 30000))
                 if (!VoicePack.busy() && System.currentTimeMillis() >= next) { next = System.currentTimeMillis() + 300000; VoicePack.download(context, VoicePack.WAKE); }
             while (!closed) {
-                if (!wanted()) { Thread.sleep(700); continue; }
+                if (!wanted()) { rest(); continue; }
                 if (listen()) { wake(); Thread.sleep(4000); } else Thread.sleep(700);
             }
         } catch (InterruptedException e) { /* Never interrupted by us. */ }

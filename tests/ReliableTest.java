@@ -30,6 +30,8 @@ public class ReliableTest {
         ok(WebText.ordinary("https://a.org/x") && !WebText.ordinary("http://a.org") && !WebText.ordinary("https://u:p@a.org") && !WebText.ordinary("https://a.org:8443/") && !WebText.ordinary("file:///x"), "only ordinary addresses");
         for (String l : new String[] {"127.0.0.1", "192.168.1.1", "10.0.0.1", "172.16.0.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "::1", "fe80::1", "fd00::1"}) ok(WebText.local(InetAddress.getByName(l)), "local address " + l);
         ok(!WebText.local(InetAddress.getByName("8.8.8.8")), "public address");
+        ok(FileNames.result("a.pdf") && FileNames.result("b.CSV") && FileNames.result("c.xlsx") && FileNames.result("d.png") && !FileNames.result("make.py") && !FileNames.result("run.sh") && !FileNames.result(".x.pdf"), "results are shown, scripts are not");
+        ok(FileNames.between(5, 10, 20) == 10 && FileNames.between(25, 10, 20) == 20 && FileNames.between(15, 10, 20) == 15 && FileNames.between(5, 10, 0) == 10, "the logo stays on the screen");
         System.exit(failed == 0 ? 0 : 1);
     }
 }

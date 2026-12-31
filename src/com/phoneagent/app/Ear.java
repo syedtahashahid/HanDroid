@@ -115,15 +115,21 @@ final class Ear {
         } finally { s.release(); }
     }
 
-    /** The recogniser needs seconds to load and much memory, so it is kept for a few minutes after use. */
+    /** The recogniser needs seconds to load and much memory, so it is kept for two minutes after use. */
+    private static final long KEEP_MS = 120000;
     private static OfflineRecognizer words;
     private static int wordsPack;
     private static final ExecutorService DECODE = Executors.newSingleThreadExecutor(r -> new Thread(r, "words"));
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Runnable UNLOAD = () -> DECODE.execute(() -> {
-        if (words != null) words.release();
+        if (words == null) return;
+        words.release();
         words = null;
+        try { System.loadLibrary("tidy"); purge(); } catch (UnsatisfiedLinkError e) { /* Only keeps more memory. */ }
+        Log.w("PhoneAgent", "ear: recogniser unloaded");
     });
+
+    private static native void purge();
 
     /** Runs only on the decode thread. */
     private static String recognise(Context c, int pack, float[] sound) {
@@ -163,7 +169,7 @@ final class Ear {
             String text = t;
             MAIN.post(() -> done.accept(text));
         });
-        MAIN.postDelayed(UNLOAD, 300000);
+        MAIN.postDelayed(UNLOAD, KEEP_MS);
     }
 
     // ---- Microphone ----
@@ -261,11 +267,24 @@ final class Ear {
         tell(() -> listener.problem("Listening stopped: " + e.getMessage()));
     }
 
-    void pause(boolean on) { paused = on; }
+    synchronized void pause(boolean on) {
+        paused = on;
+        notifyAll();
+        if (pack == VoicePack.VOICES) return;
+        MAIN.removeCallbacks(UNLOAD);
+        // A long pause gives the memory back. It is loaded again when listening goes on.
+        if (on) MAIN.postDelayed(UNLOAD, KEEP_MS);
+        else if (!closed) DECODE.execute(() -> { try { recognise(context, pack, (float[]) null); } catch (Throwable e) { fail(e); } });
+    }
 
-    void close() {
+    /** Sleeps without using any power until listening goes on or ends. */
+    private synchronized void waitPaused() throws InterruptedException { while (paused && !closed) wait(); }
+
+    synchronized void close() {
         closed = true;
-        if (pack != VoicePack.VOICES) MAIN.postDelayed(UNLOAD, 300000);
+        notifyAll();
+        MAIN.removeCallbacks(UNLOAD);
+        if (pack != VoicePack.VOICES) MAIN.postDelayed(UNLOAD, KEEP_MS);
     }
 
     private void run() {
@@ -289,7 +308,7 @@ final class Ear {
                     if (echo != null) echo.release();
                     echo = null;
                     if (mic != null) { mic.stop(); mic.release(); mic = null; }
-                    Thread.sleep(60);
+                    waitPaused();
                     continue;
                 }
                 if (mic == null) {

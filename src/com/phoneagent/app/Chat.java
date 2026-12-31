@@ -168,6 +168,12 @@ final class Chat {
         try { task.put("todo", list); save(); } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
+    /** Files the user can open from the card of the running task. */
+    static synchronized void files(java.util.Collection<String> paths) {
+        if (task == null || paths.isEmpty()) return;
+        try { task.put("files", new JSONArray(paths)); save(); } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
     /** "status" is done, stopped, failed or answered. A plain answer needs no card. */
     static synchronized void taskEnd(String status, String result) {
         log("Result: " + result);

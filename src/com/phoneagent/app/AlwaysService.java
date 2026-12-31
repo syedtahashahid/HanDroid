@@ -51,7 +51,7 @@ public class AlwaysService extends Service {
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel("always", "Always ready", NotificationManager.IMPORTANCE_MIN));
         PendingIntent talk = PendingIntent.getActivity(this, 2, new Intent(this, RunActivity.class).setAction("talk").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent open = PendingIntent.getActivity(this, 3, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b = new Notification.Builder(this, "always").setSmallIcon(R.drawable.ic_mic).setContentTitle("Handroid is ready")
+        Notification.Builder b = new Notification.Builder(this, "always").setSmallIcon(R.drawable.ic_hand).setContentTitle("Handroid is ready")
             .setContentText("Say \"Hey Handroid\" or tap Talk.").setContentIntent(open).setOngoing(true).setShowWhen(false)
             .addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_mic), "Talk", talk).build());
         boolean had = wake != null;

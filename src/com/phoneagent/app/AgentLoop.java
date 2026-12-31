@@ -41,6 +41,7 @@ final class AgentLoop extends Thread {
         + "pypdf, fpdf (fpdf2), PIL, lxml, arabic_reshaper and bidi. Its folder holds your workspace files; phone files must be named in files. It has no internet, and pip and other programs are not "
         + "available. Urdu and other scripts need a font from /system/fonts. Write the whole job as one script, print what you need to know, correct errors once or twice, then finish. "
         + "List files the user wants to have in save.\n"
+        + "- Files you make, change or open appear under your answer as cards the user taps to open. Do not say where a file is stored and never give a folder or path; name what you made.\n"
         + "- For invoices, quotations, letters, CVs and reports use the ready-made templates in run_python; they calculate totals, wrap text and support Urdu:\n"
         + "  from handdocs import invoice, quotation, letter, cv, report\n"
         + "  invoice('invoice.pdf', seller=['Name','City'], buyer=['Name'], items=[('Item', 2, 1500)], currency='Rs', number='1', date='', due='', tax_percent=0, discount=0, notes='', payment='', sample=False)\n"
@@ -101,7 +102,7 @@ final class AgentLoop extends Thread {
     /** How long to keep listening after the conversation goes quiet, and longer after a question. */
     private static final long QUIET_MS = 12000, QUESTION_MS = 25000, FIRST_MS = 30000;
     /** How long the bubble stays, with the microphone off, before the session ends by itself. When always on, until it is stopped. */
-    private static final long REST_MS = 30 * 60 * 1000, ALWAYS_MS = 30L * 24 * 60 * 60 * 1000;
+    private static final long SHORT_MS = 5 * 60 * 1000, REST_MS = 30 * 60 * 1000, ALWAYS_MS = 30L * 24 * 60 * 60 * 1000;
 
     /** What the user chose on the main screen. */
     static final class Options {
@@ -110,6 +111,8 @@ final class AgentLoop extends Thread {
         boolean voice, pictures, planFirst, fast;
         /** Started from the chat, so it stays there until another app is needed. */
         boolean inApp;
+        /** Started from the floating logo: the app on the screen stays open. */
+        boolean stay;
         int safety = Prefs.RISKY;
         /** A picture the user added to a typed task, as base64 JPEG. */
         String attachment;
@@ -191,7 +194,11 @@ final class AgentLoop extends Thread {
     boolean wakeBubble() { return overlay.wakeBubble(); }
 
     /** True while a request is being worked on, not while only listening. */
-    boolean working() { return !idle && !resting; }
+    boolean ending() { return cancelled; }
+
+    boolean working() { return !cancelled && !idle && !resting && (begun || !o.voice); }
+    /** The first request has come. */
+    private volatile boolean begun;
 
     /** Volume Down: stops the current request. In voice mode the session goes on. */
     void stopRequest() {
@@ -342,7 +349,7 @@ final class AgentLoop extends Thread {
                 + (WorkspacePack.files(service, "").isEmpty() ? "" : "\n\nFiles in your workspace, newest first: " + WorkspacePack.files(service, ""))
                 + (known.length() == 0 ? "" : "\n\nSaved sequences. When one does what the user asks, call run_sequence first and fill in its {blanks}. Not when a fixed step names another person or thing than the user wants:" + known)
                 + (before.isEmpty() ? "" : "\n\nEarlier in this chat, for reference only:\n" + before)));
-            if (widgetActive) {
+            if (widgetActive && !o.stay) {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
                 service.settle();
             }
@@ -373,8 +380,9 @@ final class AgentLoop extends Thread {
             if (cancelled || !o.voice) Chat.log("Stopped: " + m); else Chat.note("Stopped: " + m);
         } finally {
             if (voice != null) { voice.close(); TalkService.end(service); }
-            if (!widgetActive || o.voice || cancelled || closing == null || taken == 0) overlay.close(); else overlay.finish(closing, closingGood);
+            if (!widgetActive || o.voice || cancelled || closing == null || taken == 0) overlay.close(); else overlay.finish(closing, closingGood, closingFiles);
             if (widgetActive && !o.voice && !cancelled && taken == 0) service.openChat();
+            service.ended(this);
             Chat.log("— end —");
             Chat.refresh();
         }
@@ -408,11 +416,14 @@ final class AgentLoop extends Thread {
         voice.quiet();
         voice.pause(true);
         TalkService.listening(service, false);
-        Chat.log("Microphone off. Tap the bubble to talk again.");
+        Chat.log("Microphone off. Tap the logo to talk again.");
         resting = true;
+        service.awake(false);
         try {
-            if (!overlay.rest("Tap to talk", AlwaysService.on(service) ? ALWAYS_MS : REST_MS)) return false;
+            // The logo stays without a session too, and a tap then starts a new one that knows this chat.
+            if (!overlay.rest(Bubble.on(service) ? SHORT_MS : AlwaysService.on(service) ? ALWAYS_MS : REST_MS)) return false;
         } finally { resting = false; }
+        service.awake(true);
         check();
         goQuiet = halt = false;
         inbox.clear();
@@ -425,6 +436,10 @@ final class AgentLoop extends Thread {
     private void turn(String request) throws Exception {
         Chat.user((o.soFar != null ? "Continue: " : "") + request + (o.attachment != null ? " (with a picture)" : ""));
         Chat.taskBegin(request);
+        begun = true;
+        made.clear();
+        seen.clear();
+        long began = System.currentTimeMillis() - 1000;
         halt = held = success = changed = tookOver = false;
         planOk = !o.planFirst || o.teach();
         status = "failed";
@@ -454,11 +469,29 @@ final class AgentLoop extends Thread {
             inTurn = held = false;
             overlay.release();
             if (cancelled) { status = "stopped"; result = "Stopped by you"; }
+            List<String> files = results(began);
+            Chat.files(files);
+            if (widgetActive && o.voice) overlay.files(files);
+            closingFiles = files;
             // A plain answer is already in the chat as a message.
             Chat.taskEnd(status, status.equals("answered") ? "" : result);
             closing = result;
             closingGood = status.equals("done") || status.equals("answered");
         }
+    }
+
+    /** Files on the phone that this request made or changed, and files it opened. */
+    private final Set<String> made = new java.util.LinkedHashSet<>(), seen = new java.util.LinkedHashSet<>();
+    private List<String> closingFiles = List.of();
+
+    /** What the user can open afterwards. New workspace files count only when none was saved to the phone, because the rest are drafts. */
+    private List<String> results(long since) {
+        List<String> out = new ArrayList<>();
+        for (String p : made) if (new java.io.File(p).isFile()) out.add(p);
+        if (out.isEmpty()) for (java.io.File f : WorkspacePack.all(service))
+            if (f.lastModified() >= since && FileNames.result(f.getName()) && !broken.contains(f.getName())) out.add(f.getPath());
+        for (String p : seen) if (!out.contains(p) && new java.io.File(p).isFile()) out.add(p);
+        return new ArrayList<>(out.subList(0, Math.min(8, out.size())));
     }
 
     /** How the request ended: done, answered, stopped or failed. */
@@ -981,7 +1014,11 @@ final class AgentLoop extends Thread {
             java.io.File f = WorkspacePack.file(service, save.getString(i));
             if (f == null || !f.isFile()) b.append("\nNot saved, no such file: ").append(save.getString(i));
             else if (!Files.access()) { b.append("\nNot saved to the phone. ").append(Files.NO_ACCESS); break; }
-            else b.append("\nSaved for the user: Download/Handroid/").append(Files.publish(f).getName());
+            else {
+                java.io.File g = Files.publish(f);
+                made.add(g.getPath());
+                b.append("\nSaved for the user, who gets a card to open it: ").append(g.getName());
+            }
         }
         return b.toString();
     }
@@ -1138,6 +1175,7 @@ final class AgentLoop extends Thread {
                 if (inWorkspace(f)) f = Files.publish(f);
                 activateWidget(false);
                 opened = true;
+                seen.add(f.getPath());
                 return Files.open(service, f, pkg);
             }
             case "change_file": {
@@ -1148,7 +1186,10 @@ final class AgentLoop extends Thread {
                 if (what.equals("delete") && !confirm("Delete this file for good?\n\n" + f.getName())) return refused();
                 if (every && !what.equals("delete") && !confirm("Change this file?\n\n" + what.replace('_', ' ') + ": " + f.getName())) return refused();
                 check();
-                return Files.change(service, what, f, to);
+                String changed = Files.change(service, what, f, to);
+                if (what.equals("move") || what.equals("delete")) { made.remove(f.getPath()); seen.remove(f.getPath()); }
+                if (to != null && (changed.startsWith("Copied") || changed.startsWith("Moved"))) made.add((to.isDirectory() ? new java.io.File(to, f.getName()) : to).getPath());
+                return changed;
             }
             case "run_sequence": {
                 int n = a.getInt("number");

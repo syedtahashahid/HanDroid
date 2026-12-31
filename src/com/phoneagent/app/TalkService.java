@@ -29,9 +29,9 @@ public class TalkService extends Service {
 
     private static Notification note(Context c, boolean on) {
         PendingIntent stop = PendingIntent.getService(c, 1, new Intent(c, TalkService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(c, "talk").setSmallIcon(R.drawable.ic_mic)
+        return new Notification.Builder(c, "talk").setSmallIcon(R.drawable.ic_hand)
             .setContentTitle(on ? "Handroid is listening" : "Handroid is ready")
-            .setContentText(on ? "The microphone is on." : "The microphone is off. Tap the bubble to talk.").setOngoing(true)
+            .setContentText(on ? "The microphone is on." : "The microphone is off. Tap the logo to talk.").setOngoing(true)
             .addAction(new Notification.Action.Builder(Icon.createWithResource(c, android.R.drawable.ic_media_pause), "Stop", stop).build()).build();
     }
 

@@ -26,7 +26,7 @@ def main():
         with open(os.path.join(HERE, "sources.lock"), "w") as f:
             for u, (_, h) in zip(urls, got): f.write(h + "  " + u + "\n")
     lines = [l.split() for l in open(os.path.join(HERE, "sources.lock"))]
-    key = hashlib.sha256(b"".join(open(os.path.join(HERE, n), "rb").read() for n in ("sources.lock", "pack.py", "pybox.c", "boot.py", "vfs.py", "handdocs.py"))).hexdigest()
+    key = hashlib.sha256(b"".join(open(os.path.join(HERE, n), "rb").read() for n in ("sources.lock", "pack.py", "pybox.c", "tidy.c", "boot.py", "vfs.py", "handdocs.py"))).hexdigest()
     stamp = os.path.join(OUT, "stamp")
     if os.path.exists(stamp) and open(stamp).read() == key: return
     ndk = os.environ.get("ANDROID_NDK") or sys.exit("Set ANDROID_NDK to your Android NDK folder (tested with r30)")
@@ -79,6 +79,7 @@ def main():
                 if n.endswith(".py") and os.path.exists(p + "c"): continue
                 z.writestr(zipfile.ZipInfo(os.path.relpath(p, work)), open(p, "rb").read()); count += 1
     subprocess.run([clang, "-O2", "-shared", "-fPIC", "-Wall", "-I" + glob.glob(head + "/python3*")[0], "-o", OUT + "/libpybox.so", HERE + "/pybox.c", "-L" + OUT, "-lpython3.13"], check=True)
+    subprocess.run([clang, "-O2", "-shared", "-fPIC", "-Wall", "-o", OUT + "/libtidy.so", HERE + "/tidy.c"], check=True)
     with open(stamp, "w") as f: f.write(key)
     print("Python packed: %d native files, %d others, %d MB" % (len(native) + 1, count, sum(os.path.getsize(f) for f in glob.glob(OUT + "/*")) >> 20))
 
